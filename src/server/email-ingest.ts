@@ -502,7 +502,8 @@ export async function syncEmailInbox(options?: {
         if (
           subject.startsWith('[ContSuite]') ||
           subject.includes('Teste de Envio de E-mail Direto - ContSuite') ||
-          subject.includes('Convite de Acesso ao ContSuite')
+          subject.includes('Convite de Acesso ao ContSuite') ||
+          subject.includes('[Reenvio de Convite]')
         ) {
           newlyProcessedKeys.push(uidKey);
           if (msgIdKey) newlyProcessedKeys.push(msgIdKey);

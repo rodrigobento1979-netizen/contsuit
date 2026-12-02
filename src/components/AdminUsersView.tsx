@@ -27,6 +27,13 @@ import {
   Inbox
 } from 'lucide-react';
 import { User, Company } from '../types';
+import { saveEmailSettingToFirestore, fetchEmailSettingsFromFirestore } from '../firebase/service';
+
+export interface InviteCopyOptions {
+  copyContSuite?: boolean;
+  copyAdmin?: boolean;
+  extraCc?: string;
+}
 
 interface AdminUsersViewProps {
   currentUser: User;
@@ -39,12 +46,15 @@ interface AdminUsersViewProps {
     companyName?: string;
     cnpj?: string;
     existingCompanyId?: string;
+    copyContSuite?: boolean;
+    copyAdmin?: boolean;
+    extraCc?: string;
   }) => Promise<{ user: User; emailPreview: any }>;
   onSwitchUserContext: (userId: string) => void;
   onRefreshUsers: () => void;
   onUpdateUserStatus?: (userId: string, newStatus: 'active' | 'pending') => Promise<void>;
   onDeleteUser?: (userId: string) => Promise<void>;
-  onResendInvite?: (userId: string) => Promise<{ user: User; emailPreview: any }>;
+  onResendInvite?: (userId: string, copyOptions?: InviteCopyOptions) => Promise<{ user: User; emailPreview: any }>;
 }
 
 export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
@@ -73,10 +83,19 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   const [existingCompanyId, setExistingCompanyId] = useState<string>(allCompanies[0]?.id || '');
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newCompanyCnpj, setNewCompanyCnpj] = useState('');
+  const [copyContSuite, setCopyContSuite] = useState(true);
+  const [copyAdmin, setCopyAdmin] = useState(true);
+  const [extraCc, setExtraCc] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [emailModalData, setEmailModalData] = useState<any | null>(null);
+  const [previewUserId, setPreviewUserId] = useState<string | null>(null);
+  const [previewCopyContSuite, setPreviewCopyContSuite] = useState(true);
+  const [previewCopyAdmin, setPreviewCopyAdmin] = useState(true);
+  const [previewExtraCc, setPreviewExtraCc] = useState('');
+  const [previewSending, setPreviewSending] = useState(false);
+  const [previewActionFeedback, setPreviewActionFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
@@ -89,7 +108,9 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   const [smtpSecure, setSmtpSecure] = useState(false);
   const [smtpUser, setSmtpUser] = useState('rodrigobento1979@gmail.com');
   const [smtpPass, setSmtpPass] = useState('');
+  const [smtpPassHint, setSmtpPassHint] = useState('');
   const [smtpFromName, setSmtpFromName] = useState('ContSuite Contábil - Rodrigo Bento');
+  const [smtpFromEmail, setSmtpFromEmail] = useState('');
   const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [smtpSaving, setSmtpSaving] = useState(false);
   const [smtpStatusMessage, setSmtpStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -101,69 +122,158 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   const [imapPort, setImapPort] = useState('993');
   const [imapUser, setImapUser] = useState('contsuitesistemas@gmail.com');
   const [imapPass, setImapPass] = useState('');
+  const [imapPassHint, setImapPassHint] = useState('');
   const [imapAutoOfx, setImapAutoOfx] = useState(true);
   const [imapConfigured, setImapConfigured] = useState(false);
   const [imapLastInfo, setImapLastInfo] = useState<string>('');
   const [imapSaving, setImapSaving] = useState(false);
   const [imapStatusMessage, setImapStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  useEffect(() => {
-    fetch('/api/email/settings')
-      .then(r => r.json())
-      .then(d => {
-        if (d && d.configured) {
-          setSmtpConfigured(true);
-          if (d.host) setSmtpHost(d.host);
-          if (d.port) setSmtpPort(String(d.port));
-          if (d.user) setSmtpUser(d.user);
-          if (d.fromName) setSmtpFromName(d.fromName);
-        }
-      })
-      .catch(() => {});
+  const loadEmailSettings = async () => {
+    let apiSmtpConfigured = false;
+    let apiImapConfigured = false;
 
-    fetch('/api/email/inbox-settings')
-      .then(r => r.json())
-      .then(d => {
-        if (d) {
-          setImapConfigured(Boolean(d.configured));
-          if (d.enabled !== undefined) setImapEnabled(Boolean(d.enabled));
-          if (d.host) setImapHost(d.host);
-          if (d.port) setImapPort(String(d.port));
-          if (d.user) setImapUser(d.user);
-          if (d.autoTriggerOfx !== undefined) setImapAutoOfx(Boolean(d.autoTriggerOfx));
-          if (d.lastMessage) setImapLastInfo(d.lastMessage);
+    try {
+      const [smtpRes, imapRes] = await Promise.all([
+        fetch('/api/email/settings', { cache: 'no-store' }),
+        fetch('/api/email/inbox-settings', { cache: 'no-store' }),
+      ]);
+      const d = await smtpRes.json().catch(() => null);
+      if (d && (d.configured || d.hasPassword)) {
+        apiSmtpConfigured = true;
+        setSmtpConfigured(true);
+        if (d.host) setSmtpHost(d.host);
+        if (d.port) setSmtpPort(String(d.port));
+        if (d.secure !== undefined) setSmtpSecure(Boolean(d.secure));
+        if (d.user) setSmtpUser(d.user);
+        if (d.fromName) setSmtpFromName(d.fromName);
+        if (d.fromEmail) setSmtpFromEmail(d.fromEmail);
+        if (d.passHint) setSmtpPassHint(d.passHint);
+      }
+      const im = await imapRes.json().catch(() => null);
+      if (im) {
+        apiImapConfigured = Boolean(im.configured || im.hasPassword);
+        setImapConfigured(apiImapConfigured);
+        if (im.enabled !== undefined) setImapEnabled(Boolean(im.enabled));
+        if (im.host) setImapHost(im.host);
+        if (im.port) setImapPort(String(im.port));
+        if (im.user) setImapUser(im.user);
+        if (im.autoTriggerOfx !== undefined) setImapAutoOfx(Boolean(im.autoTriggerOfx));
+        if (im.lastMessage) setImapLastInfo(im.lastMessage);
+        if (im.passHint) setImapPassHint(im.passHint);
+      }
+    } catch {}
+
+    // If backend memory/disk restarted cleanly, hydrate from Firestore automatically
+    if (!apiSmtpConfigured || !apiImapConfigured) {
+      try {
+        const cloud = await fetchEmailSettingsFromFirestore();
+        if (cloud.smtp || cloud.imap) {
+          await fetch('/api/email/sync-settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              adminEmail: currentUser.email,
+              smtp: cloud.smtp,
+              imap: cloud.imap,
+            }),
+          });
+          if (!apiSmtpConfigured && cloud.smtp?.pass) {
+            setSmtpConfigured(true);
+            setSmtpHost(cloud.smtp.host);
+            setSmtpPort(String(cloud.smtp.port));
+            setSmtpSecure(Boolean(cloud.smtp.secure));
+            setSmtpUser(cloud.smtp.user);
+            if (cloud.smtp.fromName) setSmtpFromName(cloud.smtp.fromName);
+            if (cloud.smtp.fromEmail) setSmtpFromEmail(cloud.smtp.fromEmail);
+            setSmtpPassHint(`•••• •••• •••• ${cloud.smtp.pass.slice(-4)}`);
+          }
+          if (!apiImapConfigured && cloud.imap?.pass) {
+            setImapConfigured(true);
+            setImapEnabled(Boolean(cloud.imap.enabled));
+            setImapHost(cloud.imap.host);
+            setImapPort(String(cloud.imap.port));
+            setImapUser(cloud.imap.user);
+            if (cloud.imap.autoTriggerOfx !== undefined) setImapAutoOfx(Boolean(cloud.imap.autoTriggerOfx));
+            setImapPassHint(`•••• •••• •••• ${cloud.imap.pass.slice(-4)}`);
+          }
         }
-      })
-      .catch(() => {});
+      } catch {}
+    }
+  };
+
+  useEffect(() => {
+    loadEmailSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (showSmtpModal) {
+      loadEmailSettings();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSmtpModal]);
+
   const handleSaveSmtp = async (testNow: boolean = false) => {
-    if (!smtpHost.trim() || !smtpUser.trim() || !smtpPass.trim()) {
+    if (!smtpHost.trim() || !smtpUser.trim() || (!smtpPass.trim() && !smtpConfigured)) {
       setSmtpStatusMessage({ type: 'error', text: 'Preencha o Host SMTP, o Usuário e a Senha de Aplicativo.' });
       return;
     }
     setSmtpSaving(true);
     setSmtpStatusMessage(null);
+    const typedPass = smtpPass.trim();
+    const numericPort = Number(smtpPort) || 587;
     try {
       const res = await fetch('/api/email/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           host: smtpHost.trim(),
-          port: Number(smtpPort) || 587,
-          secure: smtpSecure,
+          port: numericPort,
+          secure: numericPort === 465 ? true : smtpSecure,
           user: smtpUser.trim(),
-          pass: smtpPass.trim(),
+          pass: typedPass || '__KEEP__',
           fromName: smtpFromName.trim(),
+          fromEmail: smtpFromEmail.trim() || smtpUser.trim(),
           testNow,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Falha ao salvar configurações de e-mail.');
-      setSmtpConfigured(true);
+
+      if (data?.saved) {
+        setSmtpConfigured(true);
+        if (data.passHint) setSmtpPassHint(data.passHint);
+        if (typedPass) {
+          setSmtpPass('');
+          try {
+            const cleanCloudPass = smtpHost.toLowerCase().includes('gmail') || smtpUser.toLowerCase().endsWith('@gmail.com')
+              ? typedPass.replace(/\s+/g, '')
+              : typedPass;
+            await saveEmailSettingToFirestore('email_smtp', {
+              enabled: true,
+              host: smtpHost.trim(),
+              port: numericPort,
+              secure: numericPort === 465 ? true : smtpSecure,
+              user: smtpUser.trim(),
+              pass: cleanCloudPass,
+              fromName: smtpFromName.trim() || 'ContSuite Contábil',
+              fromEmail: smtpFromEmail.trim() || smtpUser.trim(),
+              updatedBy: currentUser.email,
+            });
+          } catch {}
+        }
+      }
+
+      if (!res.ok) {
+        const prefix = data?.saved
+          ? 'Configuração e Senha de App salvas! Porém o teste retornou: '
+          : '';
+        throw new Error(prefix + (data.error || 'Falha ao validar configurações de e-mail.'));
+      }
+
       setSmtpStatusMessage({
         type: 'success',
-        text: data.testResult?.message || data.message || 'Configurações de e-mail salvas com sucesso!',
+        text: data.testResult?.message || data.message || 'Configurações de e-mail e Senha de App salvas com sucesso!',
       });
     } catch (err: any) {
       setSmtpStatusMessage({ type: 'error', text: err.message || 'Erro ao conectar ou salvar servidor SMTP.' });
@@ -182,6 +292,8 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     }
     setImapSaving(true);
     setImapStatusMessage(null);
+    const typedPass = imapPass.trim();
+    const numericPort = Number(imapPort) || 993;
     try {
       const res = await fetch('/api/email/inbox-settings', {
         method: 'POST',
@@ -189,22 +301,53 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         body: JSON.stringify({
           enabled: imapEnabled,
           host: imapHost.trim(),
-          port: Number(imapPort) || 993,
-          secure: Number(imapPort) !== 143,
+          port: numericPort,
+          secure: numericPort !== 143,
           user: imapUser.trim(),
-          pass: imapPass.trim() || '__KEEP__',
+          pass: typedPass || '__KEEP__',
           autoTriggerOfx: imapAutoOfx,
           testNow,
           syncNow,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Falha ao conectar caixa de e-mail IMAP.');
-      setImapConfigured(true);
+
+      if (data?.saved) {
+        setImapConfigured(true);
+        if (data.passHint) setImapPassHint(data.passHint);
+        if (typedPass) {
+          setImapPass('');
+          try {
+            const cleanCloudPass = imapHost.toLowerCase().includes('gmail') || imapUser.toLowerCase().endsWith('@gmail.com')
+              ? typedPass.replace(/\s+/g, '')
+              : typedPass;
+            await saveEmailSettingToFirestore('email_imap', {
+              enabled: imapEnabled,
+              host: imapHost.trim(),
+              port: numericPort,
+              secure: numericPort !== 143,
+              user: imapUser.trim(),
+              pass: cleanCloudPass,
+              autoTriggerOfx: imapAutoOfx,
+              pollIntervalSeconds: 60,
+              updatedBy: currentUser.email,
+            });
+          } catch {}
+        }
+      }
+
+      if (!res.ok) {
+        if (data?.error) setImapLastInfo(data.error);
+        const prefix = data?.saved
+          ? 'Senha de App e dados IMAP salvos no sistema! Porém o teste falhou: '
+          : '';
+        throw new Error(prefix + (data.error || 'Falha ao conectar caixa de e-mail IMAP.'));
+      }
+
       if (data.message) setImapLastInfo(data.message);
       setImapStatusMessage({
         type: 'success',
-        text: data.message || 'Recebimento automático ativado com sucesso!',
+        text: data.message || 'Configurações IMAP e Senha de App salvas com sucesso!',
       });
     } catch (err: any) {
       setImapStatusMessage({
@@ -223,7 +366,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
 
   const isMasterAdmin = (u: User) => {
     const email = u.email.toLowerCase().trim();
-    return email === 'rodrigobento1979@gmail.com' || (u.role === 'admin' && email.includes('rodrigobento'));
+    return email === 'rodrigobento1979@gmail.com' || email === 'contsuitesistemas@gmail.com' || (u.role === 'admin' && email.includes('rodrigobento'));
   };
 
   const handleInitiateSimulate = (targetUser: User & { company?: Company }) => {
@@ -300,9 +443,17 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         existingCompanyId: companyOption === 'existing' ? existingCompanyId : undefined,
         companyName: companyOption === 'new' ? newCompanyName.trim() : undefined,
         cnpj: companyOption === 'new' ? newCompanyCnpj.trim() : undefined,
+        copyContSuite,
+        copyAdmin,
+        extraCc: extraCc.trim(),
       });
 
       setShowInviteModal(false);
+      setPreviewUserId(res.user?.id || null);
+      setPreviewCopyContSuite(copyContSuite);
+      setPreviewCopyAdmin(copyAdmin);
+      setPreviewExtraCc(extraCc.trim());
+      setPreviewActionFeedback(null);
       setEmailModalData(res.emailPreview);
       setActiveSubTab('pending'); // Switched to "Aguardando Convite" so admin immediately sees it!
       onRefreshUsers();
@@ -312,6 +463,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
       setEmail('');
       setNewCompanyName('');
       setNewCompanyCnpj('');
+      setExtraCc('');
     } catch (err: any) {
       setFormError(err.message || 'Erro ao convidar usuário.');
     } finally {
@@ -608,12 +760,17 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                             <button
                               onClick={async () => {
                                 try {
-                                  const res = await onResendInvite(u.id);
+                                  const res = await onResendInvite(u.id, { copyContSuite: true, copyAdmin: true });
+                                  setPreviewUserId(u.id);
+                                  setPreviewCopyContSuite(true);
+                                  setPreviewCopyAdmin(true);
+                                  setPreviewExtraCc('');
+                                  setPreviewActionFeedback(null);
                                   if (res?.emailPreview) setEmailModalData(res.emailPreview);
                                 } catch {}
                               }}
                               className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 font-semibold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
-                              title="Reenviar convite de acesso com cópia para o Administrador (rodrigobento1979@gmail.com)"
+                              title="Reenviar convite de acesso com cópia para ContSuite (contsuitesistemas@gmail.com) e Rodrigo Bento"
                             >
                               <RotateCw className="w-3 h-3 text-amber-600 shrink-0" />
                               <span className="hidden sm:inline">Reenviar Convite</span>
@@ -827,15 +984,20 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                           <button
                             onClick={async () => {
                               try {
-                                const res = await onResendInvite(u.id);
+                                const res = await onResendInvite(u.id, { copyContSuite: true, copyAdmin: true });
+                                setPreviewUserId(u.id);
+                                setPreviewCopyContSuite(true);
+                                setPreviewCopyAdmin(true);
+                                setPreviewExtraCc('');
+                                setPreviewActionFeedback(null);
                                 if (res?.emailPreview) setEmailModalData(res.emailPreview);
                               } catch {}
                             }}
                             className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
-                            title="Reenviar convite com cópia de controle para rodrigobento1979@gmail.com"
+                            title="Reenviar convite com cópia de confirmação para contsuitesistemas@gmail.com e rodrigobento1979@gmail.com"
                           >
                             <RotateCw className="w-3 h-3 text-amber-600" />
-                            <span>Reenviar (c/ Cópia p/ Rodrigo)</span>
+                            <span>Reenviar (c/ Cópia ContSuite)</span>
                           </button>
                         )}
 
@@ -1073,6 +1235,49 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                 )}
               </div>
 
+              {/* Confirmation Copy (CC) Options */}
+              <div className="p-3 bg-teal-50/70 rounded-xl border border-teal-200 text-slate-800 text-xs space-y-2">
+                <div className="font-bold flex items-center gap-1.5 text-teal-900">
+                  <Mail className="w-4 h-4 text-[#00897b]" />
+                  <span>Cópia de Confirmação do Envio (CC)</span>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Selecione quem deve receber uma cópia idêntica do convite para confirmar que o e-mail foi disparado:
+                </p>
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={copyContSuite}
+                      onChange={(e) => setCopyContSuite(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                    />
+                    <span>Copiar ContSuite (contsuitesistemas@gmail.com)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={copyAdmin}
+                      onChange={(e) => setCopyAdmin(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                    />
+                    <span>Copiar Administrador Master (rodrigobento1979@gmail.com)</span>
+                  </label>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Outro e-mail em cópia (opcional):
+                  </label>
+                  <input
+                    type="text"
+                    value={extraCc}
+                    onChange={(e) => setExtraCc(e.target.value)}
+                    placeholder="ex: socio@empresa.com.br (separe múltiplos com vírgula)"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+              </div>
+
               {/* Notice about default password and tenant isolation */}
               <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-950 text-xs space-y-1">
                 <div className="font-bold flex items-center gap-1.5 text-emerald-800">
@@ -1137,9 +1342,16 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                     <span className="font-bold text-emerald-900 block truncate">
                       ✓ E-mail disparado diretamente para {emailModalData.to}!
                     </span>
-                    <span className="text-emerald-700 font-mono text-[11px] truncate block">
-                      Cópia de controle enviada para rodrigobento1979@gmail.com
+                    <span className="text-emerald-700 font-mono text-[11px] block break-all">
+                      {emailModalData.cc
+                        ? `Cópia de confirmação enviada para: ${emailModalData.cc}`
+                        : 'Sem destinatários em cópia (CC)'}
                     </span>
+                    {emailModalData.directDelivery?.messageId && (
+                      <span className="text-emerald-600 font-mono text-[10px] block truncate">
+                        ID da entrega: {emailModalData.directDelivery.messageId}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white shrink-0">
@@ -1155,13 +1367,18 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                       Disparo Direto em Segundo Plano Pendente
                     </span>
                     <span className="text-amber-700 text-[11px] block">
-                      Para a nuvem enviar automaticamente sem abrir o Gmail, configure sua senha SMTP. Você também pode disparar com 1 clique abaixo!
+                      {emailModalData.directDelivery?.error && !String(emailModalData.directDelivery.error).includes('não configurado')
+                        ? `Motivo: ${emailModalData.directDelivery.error}`
+                        : 'Para a nuvem enviar automaticamente sem abrir o Gmail, configure sua Senha de App SMTP.'}
                     </span>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowSmtpModal(true)}
+                  onClick={() => {
+                    setEmailModalTab('smtp');
+                    setShowSmtpModal(true);
+                  }}
                   className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shrink-0 cursor-pointer self-start sm:self-auto transition shadow-2xs"
                 >
                   Configurar SMTP
@@ -1190,6 +1407,102 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                 </button>
               </div>
 
+              {/* Quick Send / Resend Copy Box */}
+              {onResendInvite && previewUserId && (
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 text-[11px]">
+                      Enviar / Reenviar Cópia de Confirmação Agora (SMTP):
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={previewCopyContSuite}
+                        onChange={(e) => setPreviewCopyContSuite(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                      />
+                      <span>contsuitesistemas@gmail.com</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={previewCopyAdmin}
+                        onChange={(e) => setPreviewCopyAdmin(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                      />
+                      <span>rodrigobento1979@gmail.com</span>
+                    </label>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={previewExtraCc}
+                      onChange={(e) => setPreviewExtraCc(e.target.value)}
+                      placeholder="Outro e-mail em cópia (opcional)"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={previewSending}
+                      onClick={async () => {
+                        setPreviewSending(true);
+                        setPreviewActionFeedback(null);
+                        try {
+                          const res = await onResendInvite(previewUserId, {
+                            copyContSuite: previewCopyContSuite,
+                            copyAdmin: previewCopyAdmin,
+                            extraCc: previewExtraCc.trim(),
+                          });
+                          if (res?.emailPreview) {
+                            setEmailModalData(res.emailPreview);
+                            if (res.emailPreview.directDelivery?.sent) {
+                              setPreviewActionFeedback({
+                                type: 'success',
+                                text: `Disparo confirmado! Cópia enviada para: ${res.emailPreview.cc || 'destinatário principal'}.`,
+                              });
+                            } else {
+                              setPreviewActionFeedback({
+                                type: 'error',
+                                text: res.emailPreview.directDelivery?.error || 'Não foi possível enviar via SMTP. Verifique as configurações de e-mail.',
+                              });
+                            }
+                          }
+                        } catch (err: any) {
+                          setPreviewActionFeedback({
+                            type: 'error',
+                            text: err?.message || 'Erro ao reenviar convite com cópias.',
+                          });
+                        } finally {
+                          setPreviewSending(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-[11px] inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>{previewSending ? 'Enviando...' : 'Enviar Cópia Agora'}</span>
+                    </button>
+                  </div>
+                  {previewActionFeedback && (
+                    <div
+                      className={`p-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 ${
+                        previewActionFeedback.type === 'success'
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-rose-50 text-rose-800 border border-rose-200'
+                      }`}
+                    >
+                      {previewActionFeedback.type === 'success' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      )}
+                      <span>{previewActionFeedback.text}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Safe structured email preview (no raw HTML injection) */}
               <div className="p-4 bg-white rounded-xl border border-slate-200 text-slate-800 max-h-56 overflow-y-auto space-y-2.5">
                 <div className="bg-[#004d40] text-white rounded-lg px-3 py-2 text-center">
@@ -1210,7 +1523,8 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                   ? emailModalData.invitationLink
                   : `${window.location.origin}${emailModalData.invitationLink?.startsWith('/') ? '' : '/'}${emailModalData.invitationLink || ''}`;
                 
-                const mailtoUrl = emailModalData.mailtoLink || `mailto:${encodeURIComponent(emailModalData.to)}?cc=${encodeURIComponent('rodrigobento1979@gmail.com')}&subject=${encodeURIComponent(emailModalData.subject || 'Convite de Acesso ContSuite')}&body=${encodeURIComponent(emailModalData.plainText || `Acesse o ContSuite com o e-mail: ${emailModalData.to} e senha ContSuite@2026 pelo link: ${displayLink}`)}`;
+                const fallbackCc = 'contsuitesistemas@gmail.com,rodrigobento1979@gmail.com';
+                const mailtoUrl = emailModalData.mailtoLink || `mailto:${encodeURIComponent(emailModalData.to)}?cc=${encodeURIComponent(emailModalData.cc || fallbackCc)}&subject=${encodeURIComponent(emailModalData.subject || 'Convite de Acesso ContSuite')}&body=${encodeURIComponent(emailModalData.plainText || `Acesse o ContSuite com o e-mail: ${emailModalData.to} e senha ContSuite@2026 pelo link: ${displayLink}`)}`;
 
                 return (
                   <div className="space-y-2">
@@ -1237,7 +1551,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#00897b] hover:bg-[#00796b] text-white rounded-xl font-bold text-xs transition cursor-pointer shadow-2xs"
-                        title="Abrir no seu Gmail ou cliente de e-mail padrão já com o destinatário e cópia CC para rodrigobento1979@gmail.com"
+                        title="Abrir no seu Gmail ou cliente de e-mail padrão já com o destinatário e cópia CC selecionada"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>Abrir no Gmail / E-mail (c/ Cópia CC)</span>
@@ -1246,7 +1560,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
 
                       <button
                         onClick={() => {
-                          const fullText = emailModalData.plainText || `Olá!\n\nSuas credenciais de acesso ao ContSuite Contábil foram geradas:\n\nE-mail de Login: ${emailModalData.to}\nSenha Padrão Provisória: ${emailModalData.defaultPassword || 'ContSuite@2026'}\nLink de Acesso: ${displayLink}\n\n* Cópia de controle enviada para: rodrigobento1979@gmail.com`;
+                          const fullText = emailModalData.plainText || `Olá!\n\nSuas credenciais de acesso ao ContSuite Contábil foram geradas:\n\nE-mail de Login: ${emailModalData.to}\nSenha Padrão Provisória: ${emailModalData.defaultPassword || 'ContSuite@2026'}\nLink de Acesso: ${displayLink}\n\n* Cópia de confirmação enviada para: ${emailModalData.cc || 'contsuitesistemas@gmail.com, rodrigobento1979@gmail.com'}`;
                           handleCopyText(fullText);
                         }}
                         className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
@@ -1529,14 +1843,22 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-slate-700 font-semibold block mb-1">
-                      Senha de Aplicativo (App Password):
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-slate-700 font-semibold">
+                        Senha de Aplicativo (App Password):
+                      </label>
+                      {smtpConfigured && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>Salva {smtpPassHint ? `(${smtpPassHint})` : ''}</span>
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="password"
                       value={smtpPass}
                       onChange={(e) => setSmtpPass(e.target.value)}
-                      placeholder="ex: abcd efgh ijkl mnop"
+                      placeholder={smtpConfigured ? '•••••••••••••••• (salva — digite apenas para trocar)' : 'ex: abcd efgh ijkl mnop'}
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#00897b] font-mono"
                     />
                     <p className="text-[10px] text-slate-500 mt-1">
@@ -1675,9 +1997,17 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-slate-700 font-semibold block mb-1">
-                      Senha de Aplicativo Gmail ({imapUser || 'contsuitesistemas@gmail.com'}):
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-slate-700 font-semibold">
+                        Senha de Aplicativo Gmail ({imapUser || 'contsuitesistemas@gmail.com'}):
+                      </label>
+                      {imapConfigured && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>Salva {imapPassHint ? `(${imapPassHint})` : ''}</span>
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="password"
                       value={imapPass}
@@ -1746,12 +2076,20 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                     Fechar
                   </button>
 
-                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                    <button
+                      type="button"
+                      disabled={imapSaving}
+                      onClick={() => handleSaveImap(false, false)}
+                      className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Salvar
+                    </button>
                     <button
                       type="button"
                       disabled={imapSaving}
                       onClick={() => handleSaveImap(true, false)}
-                      className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      className="px-3.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
                       Testar Conexão
                     </button>

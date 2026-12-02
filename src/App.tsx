@@ -37,7 +37,8 @@ import {
   deleteStatementFromFirestore,
   syncUserToFirestore,
   fetchUsersFromFirestore,
-  deleteUserFromFirestore
+  deleteUserFromFirestore,
+  fetchEmailSettingsFromFirestore
 } from './firebase/service';
 
 const DEFAULT_MASTER_USER: User = {
@@ -655,6 +656,22 @@ export default function App() {
       }
       setLoading(true);
       await fetchCompaniesAndUsers(currentUser);
+      if (isMasterUser(currentUser)) {
+        try {
+          const cloudEmail = await fetchEmailSettingsFromFirestore();
+          if (cloudEmail.smtp || cloudEmail.imap) {
+            await fetch('/api/email/sync-settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                adminEmail: currentUser.email,
+                smtp: cloudEmail.smtp,
+                imap: cloudEmail.imap,
+              }),
+            });
+          }
+        } catch {}
+      }
       setLoading(false);
     };
     init();
@@ -736,6 +753,22 @@ export default function App() {
           await syncUserToFirestore(syncedUser);
         } catch (e) {
           console.warn('Could not sync user to Firestore:', e);
+        }
+        if (isMasterEmail) {
+          try {
+            const cloudEmail = await fetchEmailSettingsFromFirestore();
+            if (cloudEmail.smtp || cloudEmail.imap) {
+              await fetch('/api/email/sync-settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  adminEmail: normEmail,
+                  smtp: cloudEmail.smtp,
+                  imap: cloudEmail.imap,
+                }),
+              });
+            }
+          } catch {}
         }
         await fetchCompaniesAndUsers(syncedUser);
         if (!wasAlreadySameSession) {
@@ -1176,6 +1209,9 @@ export default function App() {
     companyName?: string;
     cnpj?: string;
     existingCompanyId?: string;
+    copyContSuite?: boolean;
+    copyAdmin?: boolean;
+    extraCc?: string;
   }) => {
     const res = await fetch('/api/users/invite', {
       method: 'POST',
@@ -1225,7 +1261,12 @@ export default function App() {
 
     // 3. Re-fetch in background
     await fetchCompaniesAndUsers();
-    showToast(`Convite gerado com sucesso! Usuário adicionado à lista "Aguardando Convite".`);
+    if (data.directDelivery?.sent) {
+      const ccLabel = Array.isArray(data.ccList) && data.ccList.length > 0 ? ` com cópia para ${data.ccList.join(', ')}` : '';
+      showToast(`Convite enviado para ${data.user.email}${ccLabel}!`);
+    } else {
+      showToast(`Convite gerado para ${data.user.email}! Confira os detalhes e opções de envio.`);
+    }
     return { user: data.user, emailPreview: data.emailPreview };
   };
 
@@ -1290,8 +1331,11 @@ export default function App() {
     }
   };
 
-  // Resend invitation with administrative copy to rodrigobento1979@gmail.com
-  const handleResendInvite = async (userId: string) => {
+  // Resend invitation with configurable CC copy (ContSuite, Rodrigo Bento, and optional extra email)
+  const handleResendInvite = async (
+    userId: string,
+    copyOptions?: { copyContSuite?: boolean; copyAdmin?: boolean; extraCc?: string }
+  ) => {
     try {
       const targetUser = allUsers.find(u => u.id === userId || u.email === userId);
       const res = await fetch(`/api/users/${userId}/resend-invite`, {
@@ -1300,6 +1344,9 @@ export default function App() {
         body: JSON.stringify({
           user: targetUser,
           adminEmail: 'rodrigobento1979@gmail.com',
+          copyContSuite: copyOptions?.copyContSuite ?? true,
+          copyAdmin: copyOptions?.copyAdmin ?? true,
+          extraCc: copyOptions?.extraCc || '',
         }),
       });
       const data = await safeJson<any>(res);
@@ -1319,7 +1366,14 @@ export default function App() {
         } catch {}
       }
 
-      showToast(`Convite reenviado para ${data.user.email} com cópia para rodrigobento1979@gmail.com!`);
+      const ccLabel = Array.isArray(data.ccList) && data.ccList.length > 0
+        ? ` com cópia para ${data.ccList.join(', ')}`
+        : '';
+      if (data.directDelivery?.sent) {
+        showToast(`Convite reenviado para ${data.user.email}${ccLabel}!`);
+      } else {
+        showToast(`Convite atualizado para ${data.user.email}${ccLabel} (verifique o SMTP no modal).`, 'error');
+      }
       return data;
     } catch (err: any) {
       showToast(err.message || 'Erro ao reenviar convite', 'error');

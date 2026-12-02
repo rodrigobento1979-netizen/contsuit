@@ -160,6 +160,54 @@ function getAppBaseUrl(req: Request): string {
   return '';
 }
 
+const EMAIL_BASIC_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function maskAppPasswordHint(pass?: string): string {
+  if (!pass) return '';
+  if (pass.length >= 4) {
+    return `•••• •••• •••• ${pass.slice(-4)}`;
+  }
+  return '••••••••';
+}
+
+function buildInviteCopyList(recipientEmail: string, body: any): { ccList: string[]; ccString: string } {
+  const normRecipient = String(recipientEmail || '').toLowerCase().trim();
+  const candidates: string[] = [];
+
+  // Default: send copies to ContSuite and Master Admin unless explicitly disabled
+  if (body?.copyContSuite !== false) {
+    candidates.push('contsuitesistemas@gmail.com');
+  }
+  if (body?.copyAdmin !== false) {
+    candidates.push('rodrigobento1979@gmail.com');
+  }
+  if (typeof body?.extraCc === 'string' && body.extraCc.trim()) {
+    body.extraCc
+      .split(/[,;\s]+/)
+      .map((s: string) => s.trim())
+      .filter(Boolean)
+      .forEach((s: string) => candidates.push(s));
+  }
+  if (Array.isArray(body?.ccEmails)) {
+    body.ccEmails
+      .map((s: any) => String(s || '').trim())
+      .filter(Boolean)
+      .forEach((s: string) => candidates.push(s));
+  }
+
+  const seen = new Set<string>();
+  const ccList: string[] = [];
+  for (const raw of candidates) {
+    const clean = raw.toLowerCase().trim();
+    if (!clean || clean === normRecipient || seen.has(clean)) continue;
+    if (EMAIL_BASIC_REGEX.test(clean)) {
+      seen.add(clean);
+      ccList.push(clean);
+    }
+  }
+  return { ccList, ccString: ccList.join(', ') };
+}
+
 // Health check
 apiRouter.get('/health', (req: Request, res: Response) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -284,21 +332,33 @@ apiRouter.post('/users/invite', async (req: Request, res: Response) => {
     const baseUrl = getAppBaseUrl(req);
     const invitationLink = baseUrl ? `${baseUrl}/?email=${encodeURIComponent(newUser.email)}` : `/?email=${encodeURIComponent(newUser.email)}`;
 
-    // Template do e-mail de convite com cópia de controle para o Administrador Rodrigo Bento
-    const adminCopyEmail = 'rodrigobento1979@gmail.com';
+    // Template do e-mail de convite com cópias de confirmação (ContSuite e Administrador Master)
+    const { ccList, ccString } = buildInviteCopyList(newUser.email, req.body);
+    const adminCopyEmail = ccString || 'contsuitesistemas@gmail.com, rodrigobento1979@gmail.com';
+    const ccCopyNoticeText = ccList.length > 0
+      ? `\n\n* Cópia de confirmação enviada para: ${ccString}`
+      : '';
     const emailSubject = `Convite de Acesso ao ContSuite Contábil - ${company?.fantasyName || 'Sua Empresa'}`;
-    const plainText = `Olá, ${newUser.name}!\n\nO Administrador Rodrigo Bento liberou o seu acesso exclusivo ao ContSuite Contábil para a empresa ${company?.fantasyName || company?.name || 'sua empresa'}.\n\nCredenciais de Acesso:\nE-mail: ${newUser.email}\nSenha Padrão Provisória: ${defaultPassword}\nLink de Acesso Direto: ${invitationLink}\n\n* Cópia de controle enviada para: ${adminCopyEmail}`;
-    const mailtoLink = `mailto:${encodeURIComponent(newUser.email)}?cc=${encodeURIComponent(adminCopyEmail)}&subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(plainText)}`;
+    const plainText = `Olá, ${newUser.name}!\n\nO Administrador Rodrigo Bento liberou o seu acesso exclusivo ao ContSuite Contábil para a empresa ${company?.fantasyName || company?.name || 'sua empresa'}.\n\nCredenciais de Acesso:\nE-mail: ${newUser.email}\nSenha Padrão Provisória: ${defaultPassword}\nLink de Acesso Direto: ${invitationLink}${ccCopyNoticeText}`;
+    const mailtoCcParam = ccList.length > 0 ? `cc=${encodeURIComponent(ccList.join(','))}&` : '';
+    const mailtoLink = `mailto:${encodeURIComponent(newUser.email)}?${mailtoCcParam}subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(plainText)}`;
+
+    const ccHtmlBanner = ccList.length > 0
+      ? `<div style="background-color: #ecfeff; border: 1px solid #a5f3fc; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 12px; color: #0e7490;">
+            <strong>✓ Cópia de Confirmação (CC):</strong> Enviada para <code>${escapeHtml(ccString)}</code>.
+          </div>`
+      : '';
 
     const emailPreview = {
       to: newUser.email,
-      cc: adminCopyEmail,
+      cc: ccString,
+      ccList,
       from: 'sistema@contsuite.com.br (Rodrigo Bento - Administrador)',
       subject: emailSubject,
       invitationLink,
       defaultPassword,
-      adminCopy: adminCopyEmail,
-      adminCopySent: true,
+      adminCopy: ccString,
+      adminCopySent: ccList.length > 0,
       plainText,
       mailtoLink,
       sentAt: new Date().toISOString(),
@@ -309,9 +369,7 @@ apiRouter.post('/users/invite', async (req: Request, res: Response) => {
             <p style="color: #a7ffeb; margin: 4px 0 0 0; font-size: 12px;">Acesso Corporativo Exclusivo</p>
           </div>
 
-          <div style="background-color: #ecfeff; border: 1px solid #a5f3fc; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 12px; color: #0e7490;">
-            <strong>✓ Cópia de Controle do Administrador:</strong> Enviada com sucesso para <code>${escapeHtml(adminCopyEmail)}</code> (Rodrigo Bento).
-          </div>
+          ${ccHtmlBanner}
 
           <p>Olá, <strong>${escapeHtml(newUser.name)}</strong>!</p>
           <p>O Administrador <strong>Rodrigo Bento</strong> cadastrou o seu acesso corporativo exclusivo para a empresa <strong>${escapeHtml(company?.name || 'sua empresa')}</strong>.</p>
@@ -339,7 +397,7 @@ apiRouter.post('/users/invite', async (req: Request, res: Response) => {
 
           <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
           <p style="font-size: 11px; color: #94a3b8; text-align: center;">
-            ContSuite Contábil • Segurança e Isolamento de Dados por Empresa • Cópia CC: ${escapeHtml(adminCopyEmail)}
+            ContSuite Contábil • Segurança e Isolamento de Dados por Empresa${ccList.length > 0 ? ` • Cópia CC: ${escapeHtml(ccString)}` : ''}
           </p>
         </div>
       `,
@@ -353,7 +411,7 @@ apiRouter.post('/users/invite', async (req: Request, res: Response) => {
     try {
       directDelivery = await sendEmail({
         to: newUser.email,
-        cc: adminCopyEmail,
+        cc: ccString || undefined,
         subject: emailSubject,
         html: emailPreview.bodyHtml,
         text: plainText,
@@ -368,7 +426,9 @@ apiRouter.post('/users/invite', async (req: Request, res: Response) => {
     };
 
     const message = directDelivery.sent
-      ? `E-mail enviado diretamente para ${newUser.email} com cópia para ${adminCopyEmail}!`
+      ? ccList.length > 0
+        ? `E-mail enviado diretamente para ${newUser.email} com cópia de confirmação para ${ccString}!`
+        : `E-mail enviado diretamente para ${newUser.email}!`
       : `Convite gerado para ${newUser.email}. Configure os dados de SMTP nas configurações para envio 100% automático pela nuvem.`;
 
     return res.json({
@@ -377,6 +437,7 @@ apiRouter.post('/users/invite', async (req: Request, res: Response) => {
       company,
       emailPreview: emailPreviewWithDelivery,
       adminCopyEmail,
+      ccList,
       directDelivery,
       message,
     });
@@ -481,20 +542,32 @@ apiRouter.post('/users/:id/resend-invite', async (req: Request, res: Response) =
     const baseUrl = getAppBaseUrl(req);
     const invitationLink = baseUrl ? `${baseUrl}/?email=${encodeURIComponent(user.email)}` : `/?email=${encodeURIComponent(user.email)}`;
 
-    const adminCopyEmail = 'rodrigobento1979@gmail.com';
+    const { ccList, ccString } = buildInviteCopyList(user.email, req.body);
+    const adminCopyEmail = ccString || 'contsuitesistemas@gmail.com, rodrigobento1979@gmail.com';
+    const ccCopyNoticeText = ccList.length > 0
+      ? `\n\n* Cópia de confirmação enviada para: ${ccString}`
+      : '';
     const emailSubject = `[Reenvio de Convite] Acesso ao ContSuite Contábil - ${company?.fantasyName || 'Sua Empresa'}`;
-    const plainText = `Olá, ${user.name}!\n\nO Administrador Rodrigo Bento reenviou o seu convite de acesso ao ContSuite Contábil para a empresa ${company?.fantasyName || company?.name || 'sua empresa'}.\n\nCredenciais de Acesso:\nE-mail de Login: ${user.email}\nSenha Padrão Provisória: ${defaultPassword}\nLink de Acesso: ${invitationLink}\n\n* Cópia de controle enviada para: ${adminCopyEmail}`;
-    const mailtoLink = `mailto:${encodeURIComponent(user.email)}?cc=${encodeURIComponent(adminCopyEmail)}&subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(plainText)}`;
+    const plainText = `Olá, ${user.name}!\n\nO Administrador Rodrigo Bento reenviou o seu convite de acesso ao ContSuite Contábil para a empresa ${company?.fantasyName || company?.name || 'sua empresa'}.\n\nCredenciais de Acesso:\nE-mail de Login: ${user.email}\nSenha Padrão Provisória: ${defaultPassword}\nLink de Acesso: ${invitationLink}${ccCopyNoticeText}`;
+    const mailtoCcParam = ccList.length > 0 ? `cc=${encodeURIComponent(ccList.join(','))}&` : '';
+    const mailtoLink = `mailto:${encodeURIComponent(user.email)}?${mailtoCcParam}subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(plainText)}`;
+
+    const ccHtmlBanner = ccList.length > 0
+      ? `<div style="background-color: #ecfeff; border: 1px solid #a5f3fc; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 12px; color: #0e7490;">
+            <strong>✓ Cópia de Confirmação (CC):</strong> Enviada para <code>${escapeHtml(ccString)}</code>.
+          </div>`
+      : '';
 
     const emailPreview = {
       to: user.email,
-      cc: adminCopyEmail,
+      cc: ccString,
+      ccList,
       from: 'sistema@contsuite.com.br (Rodrigo Bento - Administrador)',
       subject: emailSubject,
       invitationLink,
       defaultPassword,
-      adminCopy: adminCopyEmail,
-      adminCopySent: true,
+      adminCopy: ccString,
+      adminCopySent: ccList.length > 0,
       plainText,
       mailtoLink,
       sentAt: new Date().toISOString(),
@@ -505,9 +578,7 @@ apiRouter.post('/users/:id/resend-invite', async (req: Request, res: Response) =
             <p style="color: #a7ffeb; margin: 4px 0 0 0; font-size: 12px;">Reenvio de Convite de Acesso</p>
           </div>
 
-          <div style="background-color: #ecfeff; border: 1px solid #a5f3fc; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 12px; color: #0e7490;">
-            <strong>✓ Cópia de Controle do Administrador:</strong> Enviada com sucesso para <code>${escapeHtml(adminCopyEmail)}</code> (Rodrigo Bento).
-          </div>
+          ${ccHtmlBanner}
 
           <p>Olá, <strong>${escapeHtml(user.name)}</strong>!</p>
           <p>O Administrador <strong>Rodrigo Bento</strong> reenviou suas credenciais de acesso corporativo exclusivo para a empresa <strong>${escapeHtml(company?.name || 'sua empresa')}</strong>.</p>
@@ -526,7 +597,7 @@ apiRouter.post('/users/:id/resend-invite', async (req: Request, res: Response) =
 
           <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
           <p style="font-size: 11px; color: #94a3b8; text-align: center;">
-            ContSuite Contábil • Segurança e Isolamento de Dados por Empresa • Cópia CC: ${escapeHtml(adminCopyEmail)}
+            ContSuite Contábil • Segurança e Isolamento de Dados por Empresa${ccList.length > 0 ? ` • Cópia CC: ${escapeHtml(ccString)}` : ''}
           </p>
         </div>
       `,
@@ -540,7 +611,7 @@ apiRouter.post('/users/:id/resend-invite', async (req: Request, res: Response) =
     try {
       directDelivery = await sendEmail({
         to: user.email,
-        cc: adminCopyEmail,
+        cc: ccString || undefined,
         subject: emailSubject,
         html: emailPreview.bodyHtml,
         text: plainText,
@@ -555,14 +626,17 @@ apiRouter.post('/users/:id/resend-invite', async (req: Request, res: Response) =
     };
 
     const message = directDelivery.sent
-      ? `E-mail reenviado diretamente para ${user.email} com cópia para ${adminCopyEmail}!`
-      : `Convite reenviado com sucesso para ${user.email} com cópia para ${adminCopyEmail}`;
+      ? ccList.length > 0
+        ? `E-mail reenviado diretamente para ${user.email} com cópia de confirmação para ${ccString}!`
+        : `E-mail reenviado diretamente para ${user.email}!`
+      : `Convite reenviado para ${user.email}${ccList.length > 0 ? ` com cópia para ${ccString}` : ''}.`;
 
     return res.json({
       success: true,
       user: { ...updated, company },
       emailPreview: emailPreviewWithDelivery,
       adminCopyEmail,
+      ccList,
       directDelivery,
       message,
     });
@@ -578,7 +652,9 @@ apiRouter.get('/email/settings', (req: Request, res: Response) => {
   try {
     const cfg = getSmtpConfig();
     return res.json({
-      configured: !!cfg,
+      configured: Boolean(cfg && cfg.pass && cfg.user),
+      hasPassword: Boolean(cfg?.pass),
+      passHint: maskAppPasswordHint(cfg?.pass),
       host: cfg?.host || '',
       port: cfg?.port || 587,
       secure: cfg?.secure || false,
@@ -593,35 +669,45 @@ apiRouter.get('/email/settings', (req: Request, res: Response) => {
 
 apiRouter.post('/email/settings', async (req: Request, res: Response) => {
   try {
-    const { host, port, secure, user, pass, fromName, fromEmail, testNow } = req.body;
-    if (!host || !user || !pass) {
+    const existing = getSmtpConfig();
+    const { host, port, secure, user, pass, fromName, fromEmail, testNow, testRecipient } = req.body || {};
+
+    const cleanHost = String(host || existing?.host || 'smtp.gmail.com').trim();
+    const cleanUser = String(user || existing?.user || '').trim();
+    const rawPass = typeof pass === 'string' && pass.trim() && pass !== '__KEEP__'
+      ? pass
+      : (existing?.pass || '');
+
+    if (!cleanHost || !cleanUser || !rawPass) {
       return res.status(400).json({ error: 'Host SMTP, Usuário/E-mail e Senha de Aplicativo são obrigatórios.' });
     }
 
-    const cleanHost = host.trim();
-    const numericPort = Number(port) || 587;
-    const cleanPass = cleanHost.toLowerCase().includes('gmail')
-      ? pass.replace(/\s+/g, '')
-      : pass.trim();
+    const numericPort = Number(port) || existing?.port || 587;
+    const isGmail = cleanHost.toLowerCase().includes('gmail') || cleanUser.toLowerCase().endsWith('@gmail.com');
+    const cleanPass = isGmail ? rawPass.replace(/\s+/g, '') : rawPass.trim();
 
     const cfg: SmtpConfig = {
       host: cleanHost,
       port: numericPort,
       secure: numericPort === 465 ? true : Boolean(secure),
-      user: user.trim(),
+      user: cleanUser,
       pass: cleanPass,
-      fromName: fromName?.trim() || 'ContSuite Contábil',
-      fromEmail: fromEmail?.trim() || user.trim(),
+      fromName: fromName?.trim() || existing?.fromName || 'ContSuite Contábil',
+      fromEmail: fromEmail?.trim() || existing?.fromEmail || cleanUser,
     };
 
+    // Persist first so credentials are never discarded even if SMTP verification fails
     saveSmtpConfig(cfg);
 
     let testResult: any = null;
     if (testNow) {
-      testResult = await testSmtpConnection(cfg, 'rodrigobento1979@gmail.com');
+      const targetTestEmail = String(testRecipient || cfg.user || 'rodrigobento1979@gmail.com').trim();
+      testResult = await testSmtpConnection(cfg, targetTestEmail);
       if (!testResult.success) {
         return res.status(400).json({
           error: testResult.message || 'Falha ao validar conexão SMTP.',
+          saved: true,
+          passHint: maskAppPasswordHint(cfg.pass),
           testResult,
         });
       }
@@ -629,6 +715,8 @@ apiRouter.post('/email/settings', async (req: Request, res: Response) => {
 
     return res.json({
       success: true,
+      saved: true,
+      passHint: maskAppPasswordHint(cfg.pass),
       message: testResult?.message || 'Configurações de e-mail SMTP salvas com sucesso no ContSuite!',
       testResult,
     });
@@ -643,7 +731,7 @@ apiRouter.post('/email/test', async (req: Request, res: Response) => {
     if (!cfg) {
       return res.status(400).json({ error: 'Nenhum servidor SMTP configurado no momento.' });
     }
-    const recipient = req.body?.recipient || 'rodrigobento1979@gmail.com';
+    const recipient = req.body?.recipient || cfg.user || 'rodrigobento1979@gmail.com';
     const result = await testSmtpConnection(cfg, recipient);
     if (!result.success) {
       return res.status(400).json({ error: result.message });
@@ -662,6 +750,8 @@ apiRouter.get('/email/inbox-settings', (req: Request, res: Response) => {
     const cfg = getInboxConfig();
     return res.json({
       configured: Boolean(cfg.pass && cfg.user),
+      hasPassword: Boolean(cfg.pass),
+      passHint: maskAppPasswordHint(cfg.pass),
       enabled: cfg.enabled,
       host: cfg.host,
       port: cfg.port,
@@ -708,11 +798,10 @@ apiRouter.post('/email/inbox-settings', async (req: Request, res: Response) => {
       });
     }
 
-    const cleanPass = cleanHost.toLowerCase().includes('gmail')
-      ? rawPass.replace(/\s+/g, '')
-      : rawPass.trim();
+    const isGmail = cleanHost.toLowerCase().includes('gmail') || cleanUser.toLowerCase().endsWith('@gmail.com');
+    const cleanPass = isGmail ? rawPass.replace(/\s+/g, '') : rawPass.trim();
 
-    const numericPort = Number(port) || 993;
+    const numericPort = Number(port) || existing.port || 993;
     const nextCfg: InboxImapConfig = {
       ...existing,
       enabled: enabled !== undefined ? Boolean(enabled) : true,
@@ -725,11 +814,22 @@ apiRouter.post('/email/inbox-settings', async (req: Request, res: Response) => {
       autoTriggerOfx: autoTriggerOfx !== undefined ? Boolean(autoTriggerOfx) : true,
     };
 
+    // Always persist the App Password and settings BEFORE testing so a failed test never erases saved credentials
+    saveInboxConfig(nextCfg);
+
     if (testNow) {
       const testRes = await testInboxConnection(nextCfg);
       if (!testRes.success) {
+        saveInboxConfig({
+          ...nextCfg,
+          lastStatus: 'error',
+          lastMessage: testRes.message,
+          lastCheckedAt: new Date().toISOString(),
+        });
         return res.status(400).json({
           error: testRes.message,
+          saved: true,
+          passHint: maskAppPasswordHint(nextCfg.pass),
           testResult: testRes,
         });
       }
@@ -747,6 +847,8 @@ apiRouter.post('/email/inbox-settings', async (req: Request, res: Response) => {
 
       return res.json({
         success: true,
+        saved: true,
+        passHint: maskAppPasswordHint(nextCfg.pass),
         message: syncRes?.importedDocuments?.length
           ? `${testRes.message} ${syncRes.message}`
           : testRes.message,
@@ -755,10 +857,71 @@ apiRouter.post('/email/inbox-settings', async (req: Request, res: Response) => {
       });
     }
 
-    saveInboxConfig(nextCfg);
     return res.json({
       success: true,
-      message: 'Configurações de recebimento automático (IMAP) salvas com sucesso!',
+      saved: true,
+      passHint: maskAppPasswordHint(nextCfg.pass),
+      message: 'Configurações de recebimento automático (IMAP) e Senha de App salvas com sucesso!',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Hydrate SMTP/IMAP settings stored in Firestore into backend memory & disk (e.g. after Cloud container restart)
+apiRouter.post('/email/sync-settings', (req: Request, res: Response) => {
+  try {
+    const { adminEmail, smtp, imap, force } = req.body || {};
+    const normEmail = String(adminEmail || '').toLowerCase().trim();
+    if (normEmail !== 'rodrigobento1979@gmail.com' && normEmail !== 'contsuitesistemas@gmail.com') {
+      return res.status(403).json({ error: 'Apenas o Administrador Master pode sincronizar configurações de e-mail.' });
+    }
+
+    let syncedSmtp = false;
+    let syncedImap = false;
+
+    if (smtp && smtp.host && smtp.user && smtp.pass) {
+      const existingSmtp = getSmtpConfig();
+      if (!existingSmtp?.pass || Boolean(force)) {
+        const numericPort = Number(smtp.port) || 587;
+        saveSmtpConfig({
+          host: String(smtp.host).trim(),
+          port: numericPort,
+          secure: numericPort === 465 ? true : Boolean(smtp.secure),
+          user: String(smtp.user).trim(),
+          pass: String(smtp.pass),
+          fromName: String(smtp.fromName || 'ContSuite Contábil').trim(),
+          fromEmail: String(smtp.fromEmail || smtp.user).trim(),
+        });
+        syncedSmtp = true;
+      }
+    }
+
+    if (imap && imap.host && imap.user && imap.pass) {
+      const existingImap = getInboxConfig();
+      if (!existingImap?.pass || Boolean(force)) {
+        const numericPort = Number(imap.port) || 993;
+        saveInboxConfig({
+          ...existingImap,
+          enabled: imap.enabled !== undefined ? Boolean(imap.enabled) : true,
+          host: String(imap.host).trim(),
+          port: numericPort,
+          secure: numericPort === 143 ? false : Boolean(imap.secure !== false),
+          user: String(imap.user).trim(),
+          pass: String(imap.pass),
+          pollIntervalSeconds: Math.max(30, Number(imap.pollIntervalSeconds) || 60),
+          autoTriggerOfx: imap.autoTriggerOfx !== undefined ? Boolean(imap.autoTriggerOfx) : true,
+        });
+        syncedImap = true;
+      }
+    }
+
+    return res.json({
+      success: true,
+      syncedSmtp,
+      syncedImap,
+      smtpConfigured: Boolean(getSmtpConfig()?.pass),
+      imapConfigured: Boolean(getInboxConfig()?.pass),
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });

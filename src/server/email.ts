@@ -25,8 +25,22 @@ try {
   // ignore
 }
 
+import { loadDb, saveDb } from './db.ts';
+
+let memorySmtpConfig: SmtpConfig | null = null;
+let memoryInboxConfig: InboxImapConfig | null = null;
+
+export function normalizeAppPassword(host: string, user: string, pass: string): string {
+  const cleanHost = (host || '').toLowerCase();
+  const cleanUser = (user || '').toLowerCase();
+  if (cleanHost.includes('gmail') || cleanUser.endsWith('@gmail.com') || cleanUser.endsWith('@googlemail.com')) {
+    return (pass || '').replace(/\s+/g, '');
+  }
+  return (pass || '').trim();
+}
+
 export function getSmtpConfig(): SmtpConfig | null {
-  // 1. Check environment variables first (e.g. from Vercel)
+  // 1. Check environment variables first (e.g. from Vercel / Cloud Run Secrets)
   const envHost = process.env.SMTP_HOST;
   const envUser = process.env.SMTP_USER;
   const envPass = process.env.SMTP_PASS;
@@ -38,7 +52,7 @@ export function getSmtpConfig(): SmtpConfig | null {
       port,
       secure: process.env.SMTP_SECURE === 'true' || port === 465,
       user: envUser,
-      pass: envPass,
+      pass: normalizeAppPassword(envHost, envUser, envPass),
       fromName: process.env.SMTP_FROM_NAME || 'ContSuite Contábil',
       fromEmail: process.env.SMTP_FROM_EMAIL || envUser,
     };
@@ -50,25 +64,62 @@ export function getSmtpConfig(): SmtpConfig | null {
       const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
       const parsed = JSON.parse(raw);
       if (parsed && parsed.host && parsed.user && parsed.pass) {
-        return parsed as SmtpConfig;
+        memorySmtpConfig = parsed as SmtpConfig;
+        return memorySmtpConfig;
       }
     }
   } catch (err) {
     console.warn('Could not read email_settings.json:', err);
   }
 
+  // 3. Check in-memory cache
+  if (memorySmtpConfig && memorySmtpConfig.host && memorySmtpConfig.user && memorySmtpConfig.pass) {
+    return memorySmtpConfig;
+  }
+
+  // 4. Fallback to persisted db.json
+  try {
+    const dbCfg = loadDb().emailSettings;
+    if (dbCfg && dbCfg.host && dbCfg.user && dbCfg.pass) {
+      memorySmtpConfig = dbCfg as SmtpConfig;
+      return memorySmtpConfig;
+    }
+  } catch (err) {
+    console.warn('Could not read emailSettings from db.json:', err);
+  }
+
   return null;
 }
 
 export function saveSmtpConfig(config: SmtpConfig): void {
+  const normalized: SmtpConfig = {
+    ...config,
+    pass: normalizeAppPassword(config.host, config.user, config.pass),
+  };
+  memorySmtpConfig = normalized;
+
+  let diskSaved = false;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(config, null, 2), 'utf-8');
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(normalized, null, 2), 'utf-8');
+    diskSaved = true;
   } catch (err) {
-    console.error('Failed to save email settings:', err);
-    throw new Error('Falha ao gravar configurações de e-mail no disco.');
+    console.warn('Failed writing email_settings.json directly, syncing via db.json/memory:', err);
+  }
+
+  try {
+    const db = loadDb();
+    db.emailSettings = normalized;
+    saveDb(db);
+    diskSaved = true;
+  } catch (err) {
+    console.warn('Failed persisting emailSettings in db.json:', err);
+  }
+
+  if (!diskSaved && !memorySmtpConfig) {
+    throw new Error('Falha ao gravar configurações de e-mail.');
   }
 }
 
@@ -218,6 +269,27 @@ export interface InboxImapConfig {
 const INBOX_SETTINGS_FILE = path.join(DATA_DIR, 'inbox_settings.json');
 const PROCESSED_EMAILS_FILE = path.join(DATA_DIR, 'processed_email_uids.json');
 
+function normalizeInboxParsed(parsed: any): InboxImapConfig {
+  const host = parsed.host || 'imap.gmail.com';
+  const user = parsed.user || 'contsuitesistemas@gmail.com';
+  const pass = parsed.pass ? normalizeAppPassword(host, user, parsed.pass) : '';
+  return {
+    enabled: parsed.enabled !== false && Boolean(pass),
+    host,
+    port: Number(parsed.port) || 993,
+    secure: parsed.secure !== false,
+    user,
+    pass,
+    pollIntervalSeconds: Number(parsed.pollIntervalSeconds) || 60,
+    autoTriggerOfx: parsed.autoTriggerOfx !== false,
+    lastCheckedAt: parsed.lastCheckedAt,
+    lastStatus: parsed.lastStatus || 'idle',
+    lastMessage: parsed.lastMessage,
+    lastImportedCount: parsed.lastImportedCount || 0,
+    totalImportedCount: parsed.totalImportedCount || 0,
+  };
+}
+
 export function getInboxConfig(): InboxImapConfig {
   const envHost = process.env.IMAP_HOST;
   const envUser = process.env.IMAP_USER;
@@ -231,7 +303,7 @@ export function getInboxConfig(): InboxImapConfig {
       port,
       secure: process.env.IMAP_SECURE !== 'false' && port !== 143,
       user: envUser,
-      pass: envPass,
+      pass: normalizeAppPassword(envHost, envUser, envPass),
       pollIntervalSeconds: Number(process.env.IMAP_POLL_SECONDS) || 60,
       autoTriggerOfx: true,
     };
@@ -242,25 +314,26 @@ export function getInboxConfig(): InboxImapConfig {
       const raw = fs.readFileSync(INBOX_SETTINGS_FILE, 'utf-8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        return {
-          enabled: parsed.enabled !== false && Boolean(parsed.pass),
-          host: parsed.host || 'imap.gmail.com',
-          port: Number(parsed.port) || 993,
-          secure: parsed.secure !== false,
-          user: parsed.user || 'contsuitesistemas@gmail.com',
-          pass: parsed.pass || '',
-          pollIntervalSeconds: Number(parsed.pollIntervalSeconds) || 60,
-          autoTriggerOfx: parsed.autoTriggerOfx !== false,
-          lastCheckedAt: parsed.lastCheckedAt,
-          lastStatus: parsed.lastStatus || 'idle',
-          lastMessage: parsed.lastMessage,
-          lastImportedCount: parsed.lastImportedCount || 0,
-          totalImportedCount: parsed.totalImportedCount || 0,
-        };
+        memoryInboxConfig = normalizeInboxParsed(parsed);
+        return memoryInboxConfig;
       }
     }
   } catch (err) {
     console.warn('Could not read inbox_settings.json:', err);
+  }
+
+  if (memoryInboxConfig && memoryInboxConfig.pass) {
+    return memoryInboxConfig;
+  }
+
+  try {
+    const dbInbox = loadDb().inboxSettings;
+    if (dbInbox && typeof dbInbox === 'object' && dbInbox.pass) {
+      memoryInboxConfig = normalizeInboxParsed(dbInbox);
+      return memoryInboxConfig;
+    }
+  } catch (err) {
+    console.warn('Could not read inboxSettings from db.json:', err);
   }
 
   // Fallback convenience: if SMTP already saved credentials for contsuitesistemas@gmail.com, prefill user/pass
@@ -284,16 +357,32 @@ export function getInboxConfig(): InboxImapConfig {
 }
 
 export function saveInboxConfig(config: InboxImapConfig): InboxImapConfig {
+  const normalized = normalizeInboxParsed({
+    ...config,
+    enabled: config.enabled !== false,
+  });
+  // Keep user's explicit enabled flag even if they saved config before validating
+  normalized.enabled = Boolean(config.enabled);
+  memoryInboxConfig = normalized;
+
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(INBOX_SETTINGS_FILE, JSON.stringify(config, null, 2), 'utf-8');
-    return config;
+    fs.writeFileSync(INBOX_SETTINGS_FILE, JSON.stringify(normalized, null, 2), 'utf-8');
   } catch (err) {
-    console.error('Failed to save inbox settings:', err);
-    throw new Error('Falha ao gravar configurações de recebimento de e-mail no disco.');
+    console.warn('Failed writing inbox_settings.json directly, syncing via db.json/memory:', err);
   }
+
+  try {
+    const db = loadDb();
+    db.inboxSettings = normalized;
+    saveDb(db);
+  } catch (err) {
+    console.warn('Failed persisting inboxSettings in db.json:', err);
+  }
+
+  return normalized;
 }
 
 export function getProcessedEmailKeys(): Set<string> {

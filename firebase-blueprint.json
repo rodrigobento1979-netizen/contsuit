@@ -434,12 +434,76 @@
         }
       },
       "required": ["id", "companyId", "documentId", "index", "totalChunks", "mimeType", "data"]
+    },
+    "SystemEmailSetting": {
+      "title": "SystemEmailSetting",
+      "description": "Configurações persistentes de envio SMTP e recebimento IMAP do administrador master",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["email_smtp", "email_imap"],
+          "maxLength": 32
+        },
+        "type": {
+          "type": "string",
+          "enum": ["smtp", "imap"]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "port": {
+          "type": "integer"
+        },
+        "secure": {
+          "type": "boolean"
+        },
+        "user": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "pass": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fromName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "fromEmail": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "autoTriggerOfx": {
+          "type": "boolean"
+        },
+        "pollIntervalSeconds": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 150
+        }
+      },
+      "required": ["id", "type", "enabled", "host", "port", "secure", "user", "pass"]
     }
   },
   "firestore": {
     "/admins/{adminId}": {
       "schema": "Admin",
       "description": "Coleção de permissões de administradores mestres"
+    },
+    "/systemSettings/{settingId}": {
+      "schema": "SystemEmailSetting",
+      "description": "Configurações persistentes de e-mail SMTP/IMAP restritas ao administrador master"
     },
     "/users/{userId}": {
       "schema": "User",

@@ -204,6 +204,8 @@ export interface SystemData {
   documents: CompanyDocument[];
   deletedDocumentIds?: string[];
   deletedAssetIds?: string[];
+  emailSettings?: any;
+  inboxSettings?: any;
 }
 
 const isVercel = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -369,6 +371,8 @@ export function loadDb(): SystemData {
         documents: parsed.documents || INITIAL_DATA.documents,
         deletedDocumentIds: Array.isArray(parsed.deletedDocumentIds) ? parsed.deletedDocumentIds : [],
         deletedAssetIds: Array.isArray(parsed.deletedAssetIds) ? parsed.deletedAssetIds : [],
+        emailSettings: parsed.emailSettings,
+        inboxSettings: parsed.inboxSettings,
       };
       return memoryDb;
     }
@@ -1128,6 +1132,8 @@ export function restoreBackup(payload: any) {
     documents: dataToRestore.documents || [],
     deletedDocumentIds: Array.isArray(dataToRestore.deletedDocumentIds) ? dataToRestore.deletedDocumentIds : [],
     deletedAssetIds: Array.isArray(dataToRestore.deletedAssetIds) ? dataToRestore.deletedAssetIds : [],
+    emailSettings: dataToRestore.emailSettings ?? loadDb().emailSettings,
+    inboxSettings: dataToRestore.inboxSettings ?? loadDb().inboxSettings,
   };
 
   saveDb(restored);
@@ -1195,6 +1201,8 @@ export function clearDemoData(adminEmail: string = 'rodrigobento1979@gmail.com')
     documents: [],
     deletedDocumentIds: [],
     deletedAssetIds: [],
+    emailSettings: db.emailSettings,
+    inboxSettings: db.inboxSettings,
   };
 
   saveDb(cleaned);

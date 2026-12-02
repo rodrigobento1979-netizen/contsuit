@@ -269,6 +269,86 @@ export async function deleteUserFromFirestore(userId: string): Promise<void> {
 }
 
 // -------------------------------------------------------------
+// FIRESTORE: CONFIGURAÇÕES DE E-MAIL (SMTP & IMAP MASTER ADMIN)
+// -------------------------------------------------------------
+export interface SystemEmailSettingDoc {
+  id: 'email_smtp' | 'email_imap';
+  type: 'smtp' | 'imap';
+  enabled: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  fromName?: string;
+  fromEmail?: string;
+  autoTriggerOfx?: boolean;
+  pollIntervalSeconds?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export async function saveEmailSettingToFirestore(
+  settingId: 'email_smtp' | 'email_imap',
+  data: Omit<SystemEmailSettingDoc, 'id' | 'type'>
+): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  if (!data.host?.trim() || !data.user?.trim() || !data.pass?.trim()) return false;
+  const path = `systemSettings/${settingId}`;
+  const numericPort = Math.max(1, Math.min(65535, Math.round(Number(data.port) || (settingId === 'email_imap' ? 993 : 587))));
+  const payload: Record<string, any> = {
+    id: settingId,
+    type: settingId === 'email_imap' ? 'imap' : 'smtp',
+    enabled: Boolean(data.enabled),
+    host: String(data.host).trim().slice(0, 150),
+    port: numericPort,
+    secure: Boolean(data.secure),
+    user: String(data.user).trim().slice(0, 150),
+    pass: String(data.pass).slice(0, 200),
+    updatedAt: new Date().toISOString().slice(0, 40),
+    updatedBy: String(auth.currentUser.email || data.updatedBy || '').slice(0, 150),
+  };
+
+  if (settingId === 'email_smtp') {
+    if (data.fromName) payload.fromName = String(data.fromName).trim().slice(0, 120);
+    if (data.fromEmail) payload.fromEmail = String(data.fromEmail).trim().slice(0, 150);
+  } else {
+    payload.autoTriggerOfx = data.autoTriggerOfx !== undefined ? Boolean(data.autoTriggerOfx) : true;
+    const poll = Math.max(10, Math.min(86400, Math.round(Number(data.pollIntervalSeconds) || 60)));
+    payload.pollIntervalSeconds = poll;
+  }
+
+  try {
+    await setDoc(doc(db, 'systemSettings', settingId), stripUndefinedDeep(payload), { merge: true });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+export async function fetchEmailSettingsFromFirestore(): Promise<{
+  smtp: SystemEmailSettingDoc | null;
+  imap: SystemEmailSettingDoc | null;
+}> {
+  if (!auth.currentUser) return { smtp: null, imap: null };
+  const path = 'systemSettings';
+  try {
+    const [smtpSnap, imapSnap] = await Promise.all([
+      getDoc(doc(db, 'systemSettings', 'email_smtp')),
+      getDoc(doc(db, 'systemSettings', 'email_imap')),
+    ]);
+    return {
+      smtp: smtpSnap.exists() ? (smtpSnap.data() as SystemEmailSettingDoc) : null,
+      imap: imapSnap.exists() ? (imapSnap.data() as SystemEmailSettingDoc) : null,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return { smtp: null, imap: null };
+  }
+}
+
+// -------------------------------------------------------------
 // FIRESTORE: ARQUIVOS CONTÁBEIS (COMPANY DOCUMENTS)
 // -------------------------------------------------------------
 export async function fetchDocumentsFromFirestore(companyId: string): Promise<CompanyDocument[]> {

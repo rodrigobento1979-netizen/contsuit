@@ -51,6 +51,37 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    function isValidSystemEmailSetting(data, settingId) {
+      return settingId in ['email_smtp', 'email_imap'] &&
+        data.keys().hasAll(['id', 'type', 'enabled', 'host', 'port', 'secure', 'user', 'pass']) &&
+        data.keys().hasOnly([
+          'id', 'type', 'enabled', 'host', 'port', 'secure', 'user', 'pass',
+          'fromName', 'fromEmail', 'autoTriggerOfx', 'pollIntervalSeconds', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.id == settingId &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 32 &&
+        data.type in ['smtp', 'imap'] &&
+        data.enabled is bool &&
+        data.host is string && data.host.size() > 0 && data.host.size() <= 150 &&
+        data.port is int && data.port > 0 && data.port <= 65535 &&
+        data.secure is bool &&
+        data.user is string && data.user.size() > 0 && data.user.size() <= 150 &&
+        data.pass is string && data.pass.size() > 0 && data.pass.size() <= 200 &&
+        (!('fromName' in data) || (data.fromName is string && data.fromName.size() <= 120)) &&
+        (!('fromEmail' in data) || (data.fromEmail is string && data.fromEmail.size() <= 150)) &&
+        (!('autoTriggerOfx' in data) || (data.autoTriggerOfx is bool)) &&
+        (!('pollIntervalSeconds' in data) || (data.pollIntervalSeconds is int && data.pollIntervalSeconds >= 10 && data.pollIntervalSeconds <= 86400)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 150));
+    }
+
+    // Master Admin Email Settings (SMTP & IMAP App Passwords)
+    match /systemSettings/{settingId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSystemEmailSetting(request.resource.data, settingId);
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
     // Users collection
     match /users/{userId} {
       allow read: if isSignedIn();
