@@ -20,13 +20,14 @@ import {
   FolderOpen,
   HelpCircle,
   Camera,
-  Scan
+  Scan,
+  CalendarDays
 } from 'lucide-react';
 import { User, Company } from '../types';
 import { ContSuiteLogo } from './ContSuiteLogo';
 import { isMasterUser } from '../utils/auth';
 
-export type AppNavTab = 'home' | 'assets' | 'companies' | 'accounts' | 'ofx' | 'documents' | 'fees' | 'database' | 'admin' | 'depreciation';
+export type AppNavTab = 'home' | 'assets' | 'companies' | 'accounts' | 'ofx' | 'documents' | 'fees' | 'escala' | 'database' | 'admin' | 'depreciation';
 
 interface SidebarProps {
   currentUser: User;
@@ -310,6 +311,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 </div>
                 {activeTab === 'fees' && <ChevronRight className="w-3.5 h-3.5 text-[#a7ffeb] shrink-0" />}
+              </button>
+
+              {/* Escala */}
+              <button
+                onClick={() => setActiveTab('escala')}
+                className={`w-full text-left px-3 py-2 rounded-xl transition cursor-pointer flex items-center justify-between text-xs font-semibold ${
+                  activeTab === 'escala'
+                    ? 'bg-[#00897b] text-white shadow-md shadow-teal-950/20 font-bold border-l-4 border-[#00bfa5]'
+                    : 'text-teal-100/90 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CalendarDays className={`w-4 h-4 shrink-0 ${activeTab === 'escala' ? 'text-[#a7ffeb]' : 'text-teal-300'}`} />
+                  <div className="truncate">
+                    <span className="block truncate">Escala</span>
+                    <span className="text-[10px] opacity-75 font-normal block truncate">
+                      Folgas & Revezamento
+                    </span>
+                  </div>
+                </div>
+                {activeTab === 'escala' && <ChevronRight className="w-3.5 h-3.5 text-[#a7ffeb] shrink-0" />}
               </button>
             </div>
           )}

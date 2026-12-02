@@ -15,7 +15,7 @@ interface HeaderProps {
   currentUser: User;
   currentCompany?: Company;
   allCompanies: Company[];
-  activeTab: 'home' | 'assets' | 'companies' | 'accounts' | 'ofx' | 'documents' | 'fees' | 'database' | 'admin' | 'depreciation';
+  activeTab: 'home' | 'assets' | 'companies' | 'accounts' | 'ofx' | 'documents' | 'fees' | 'escala' | 'database' | 'admin' | 'depreciation';
   onSwitchCompany: (companyId: string) => void;
   onOpenUserModal: () => void;
   onLogout: () => void;
@@ -43,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
     documents: { title: 'Arquivos & Documentos Contábeis', subtitle: 'Classificação por Tipo com IA e Organização em Kanban' },
     accounts: { title: 'Plano de Contas Contábil', subtitle: 'Estrutura & Parâmetros do Sistema' },
     fees: { title: 'Controle de Honorários', subtitle: 'Gestão Financeira do Escritório' },
+    escala: { title: 'Escala de Folgas', subtitle: 'Quadro de Horário & Revezamento' },
     database: { title: 'Banco de Dados & Backup', subtitle: 'Configuração, Sincronização & Limpeza' },
     admin: { title: 'Gestão de Usuários & Convites', subtitle: 'Acessos com Senha Padrão e Isolamento de Dados' },
   };

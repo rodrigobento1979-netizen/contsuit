@@ -69,6 +69,7 @@ import {
 } from './ofx-ai.ts';
 import { analyzeAssetFileWithAI } from './asset-ai.ts';
 import { askContSuiteAgent } from './guide-ai.ts';
+import { adjustScheduleWithAI } from './schedule-ai.ts';
 import {
   sendEmail,
   getSmtpConfig,
@@ -2010,5 +2011,29 @@ apiRouter.delete('/documents/:id', (req: Request, res: Response) => {
   }
 });
 
-
+// ---------------------------------------------------------
+// ESCALA DE FOLGAS (AI SCHEDULE ADJUSTMENT)
+// ---------------------------------------------------------
+apiRouter.post('/schedule/adjust', async (req: Request, res: Response) => {
+  try {
+    const { prompt, config, employees } = req.body || {};
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ error: 'Descreva o ajuste desejado na escala.' });
+    }
+    if (!config || !Array.isArray(employees)) {
+      return res.status(400).json({ error: 'Parâmetros da escala e lista de empregados são obrigatórios.' });
+    }
+    const result = await adjustScheduleWithAI({
+      prompt: prompt.trim(),
+      config,
+      employees,
+    });
+    return res.json(result);
+  } catch (err: any) {
+    console.error('Error adjusting schedule with AI:', err);
+    return res.status(500).json({
+      error: err?.message || 'Não foi possível aplicar o ajuste com IA agora.',
+    });
+  }
+});
 

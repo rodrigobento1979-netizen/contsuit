@@ -14,6 +14,7 @@ import { ChartOfAccountsView } from './components/ChartOfAccountsView';
 import { DatabaseView } from './components/DatabaseView';
 import { CompaniesView } from './components/CompaniesView';
 import { DocumentsView } from './components/DocumentsView';
+import { EscalaView } from './components/EscalaView';
 import { Sidebar, AppNavTab } from './components/Sidebar';
 import { HelpCenterModal } from './components/HelpCenterModal';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
@@ -1609,6 +1610,11 @@ export default function App() {
                   allCompanies={allCompanies}
                   showToast={showToast}
                 />
+              )}
+
+              {/* 6b. Ferramentas > Escala de Folgas */}
+              {activeTab === 'escala' && (
+                <EscalaView currentCompany={currentCompany} />
               )}
 
               {/* 7. Gestão de Banco de Dados, Backups & Limpeza (Master Admin Only) */}

@@ -18,7 +18,7 @@ function getAiClient() {
 export interface GuideAnswer {
   answer: string;
   steps: string[];
-  suggestedTab?: 'assets' | 'depreciation' | 'ofx' | 'fees' | 'companies' | 'admin';
+  suggestedTab?: 'assets' | 'depreciation' | 'ofx' | 'fees' | 'escala' | 'companies' | 'admin';
   suggestedActionLabel?: string;
 }
 
@@ -26,10 +26,23 @@ export async function askContSuiteAgent(userQuestion: string, userContext?: any)
   const qLower = (userQuestion || '').toLowerCase();
 
   // Smart immediate routing if user question matches key intent
-  let defaultTab: 'assets' | 'depreciation' | 'ofx' | 'fees' | 'companies' | 'admin' | undefined;
+  let defaultTab: 'assets' | 'depreciation' | 'ofx' | 'fees' | 'escala' | 'companies' | 'admin' | undefined;
   let defaultAction = 'Abrir no ContSuite';
 
-  if (qLower.includes('ofx') || qLower.includes('extrato') || qLower.includes('banco') || qLower.includes('bancari') || qLower.includes('converter')) {
+  if (
+    qLower.includes('escala') ||
+    qLower.includes('folga') ||
+    qLower.includes('revezamento') ||
+    qLower.includes('6x1') ||
+    qLower.includes('5x2') ||
+    qLower.includes('turno') ||
+    qLower.includes('quadro de hor') ||
+    qLower.includes('funcionari') ||
+    qLower.includes('funcionári')
+  ) {
+    defaultTab = 'escala';
+    defaultAction = 'Ir para Ferramentas > Escala';
+  } else if (qLower.includes('ofx') || qLower.includes('extrato') || qLower.includes('banco') || qLower.includes('bancari') || qLower.includes('converter')) {
     defaultTab = 'ofx';
     defaultAction = 'Ir para Conversor OFX';
   } else if (qLower.includes('deprecia') || qLower.includes('taxa') || qLower.includes('dominio') || qLower.includes('questor') || qLower.includes('exporta')) {
@@ -59,6 +72,7 @@ Seu objetivo é orientar passo a passo como o usuário realiza tarefas no sistem
 3. Apuração de Depreciação: Cálculo automático linear mensal e exportação de lançamentos em TXT/CSV para sistemas contábeis.
 4. Honorários Contábeis: Controle financeiro de contratos, vencimentos, liquidações e faturamento do escritório.
 5. Cadastro de Empresas: Controle interno de clientes com isolamento seguro de dados.
+6. Escala de Folgas & Revezamento (menu lateral "Ferramentas > Escala"): Importação de CSV de funcionários (ou uso dos dados de exemplo), configuração de horários (Seg a Sex e Sábado), carga semanal, modelo 6x1 ou 5x2, mês, turnos fixos ou alternados, feriados e mínimo de pessoas por dia ("Gerar escala"), ajustes por texto com IA ("Pedir ajuste") ou clique direto nas células do quadro (FOLGA*), além de exportação em PDF ("Baixar relatório em PDF") e Impressão.
 
 Responda sempre em português do Brasil com clareza, objetividade e cordialidade. Estruture sua resposta com uma explicação breve e depois liste os passos práticos numerados.
 Retorne um JSON estrito no seguinte formato:
@@ -69,7 +83,7 @@ Retorne um JSON estrito no seguinte formato:
     "Passo 2: ...",
     "Passo 3: ..."
   ],
-  "suggestedTab": "ofx" | "assets" | "depreciation" | "fees" | "companies" | "admin"
+  "suggestedTab": "ofx" | "assets" | "depreciation" | "fees" | "escala" | "companies" | "admin"
 }`;
 
       const response = await ai.models.generateContent({
@@ -168,10 +182,26 @@ Retorne um JSON estrito no seguinte formato:
     };
   }
 
+  if (defaultTab === 'escala') {
+    return {
+      answer: 'Para acessar o módulo de Escala de Folgas & Revezamento e montar o quadro da equipe:',
+      steps: [
+        'No menu lateral esquerdo, clique em "Ferramentas" para expandir o submenu e selecione "Escala" (Folgas & Revezamento).',
+        'Na etapa 1, envie a planilha CSV dos empregados (ou selecione os colaboradores nos chips) e, se quiser aplicar os dados da empresa selecionada, clique em "Usar empresa ativa".',
+        'Na etapa 2, informe os horários de Seg a Sex e Sábado, carga semanal, modelo (6x1 ou 5x2), mês, turnos, feriados e mínimo de pessoas por dia; depois clique em "Gerar escala".',
+        'Na etapa 3, peça alterações por texto à IA e clique em "Pedir ajuste" (ex: férias, turno fixo ou folga em data específica) ou clique direto em qualquer célula do quadro para alternar trabalho e FOLGA*.',
+        'Na etapa 4, confira o resumo de folgas do mês e clique em "Baixar relatório em PDF" ou "Imprimir".'
+      ],
+      suggestedTab: 'escala',
+      suggestedActionLabel: 'Ir para Ferramentas > Escala',
+    };
+  }
+
   return {
-    answer: 'Olá! Sou o assistente inteligente do ContSuite. Veja os principais módulos disponíveis para você:',
+    answer: 'Olá! Sou a Suzy, assistente inteligente do ContSuite. Veja os principais módulos disponíveis para você:',
     steps: [
       'Conversor OFX com IA: Transforme PDFs e fotos de extratos bancários em arquivo OFX padrão.',
+      'Escala de Folgas (Ferramentas > Escala): Monte quadros 6x1 ou 5x2, ajuste folgas por IA ou clique e baixe em PDF.',
       'Ativo Permanente (CPC 27): Cadastre máquinas, veículos, prédios e computadores com cálculo de depreciação automática.',
       'Controle de Honorários: Monitore os recebimentos mensais de clientes do escritório.',
       'Isolamento Multiusuário: Convide clientes para acessar exclusivamente os dados de suas respectivas empresas.'

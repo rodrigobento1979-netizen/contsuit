@@ -19,7 +19,7 @@ import {
 interface RoutineGuide {
   id: string;
   title: string;
-  tab: 'home' | 'assets' | 'depreciation' | 'ofx' | 'fees' | 'accounts' | 'database' | 'admin' | 'companies';
+  tab: 'home' | 'assets' | 'depreciation' | 'ofx' | 'fees' | 'escala' | 'accounts' | 'database' | 'admin' | 'companies';
   actionLabel: string;
   description: string;
   steps: string[];
@@ -80,6 +80,20 @@ const SYSTEM_ROUTINES: RoutineGuide[] = [
       'Para liquidar uma fatura, clique no botão "Registrar Pagamento" na linha do cliente.',
       'Selecione o meio de liquidação (PIX, Boleto ou TED) e confirme a baixa no sistema.',
       'Para um novo cliente, clique em "+ Novo Contrato de Honorários".'
+    ],
+  },
+  {
+    id: 'escala',
+    title: 'Como chegar e montar a Escala de Folgas (Ferramentas > Escala)',
+    tab: 'escala',
+    actionLabel: 'Ir para Ferramentas > Escala',
+    description: 'Distribua folgas 6x1 ou 5x2 sem deixar a empresa descoberta, ajuste com IA ou clique direto e exporte em PDF.',
+    steps: [
+      'No menu lateral esquerdo, clique em "Ferramentas" e selecione o submenu "Escala" (Folgas & Revezamento).',
+      'Na etapa 1, envie o CSV de funcionários (ou selecione os colaboradores nos chips) e clique em "Usar empresa ativa" se quiser preencher nome e CNPJ.',
+      'Na etapa 2, configure horários, carga semanal, modelo (6x1 ou 5x2), mês, turnos, feriados e mínimo de pessoas por dia, clicando em "Gerar escala".',
+      'Na etapa 3, peça ajustes por texto à IA ("Pedir ajuste") ou clique direto em qualquer célula do quadro para alternar trabalho e FOLGA*.',
+      'Por fim, clique em "Baixar relatório em PDF" ou "Imprimir" na parte inferior do quadro.'
     ],
   },
   {
@@ -154,7 +168,7 @@ const SYSTEM_ROUTINES: RoutineGuide[] = [
 ];
 
 interface RobotHelperBalloonProps {
-  onNavigate: (tab: 'home' | 'assets' | 'depreciation' | 'ofx' | 'fees' | 'accounts' | 'database' | 'admin' | 'companies') => void;
+  onNavigate: (tab: 'home' | 'assets' | 'depreciation' | 'ofx' | 'fees' | 'escala' | 'accounts' | 'database' | 'admin' | 'companies') => void;
   onOpenCompanyModal: () => void;
 }
 

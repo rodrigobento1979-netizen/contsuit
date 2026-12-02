@@ -24,6 +24,7 @@ import {
   CheckCircle,
   Trash2,
   FileText,
+  CalendarDays,
 } from 'lucide-react';
 import { AppNavTab } from './Sidebar';
 
@@ -150,6 +151,19 @@ export const HelpCenterModal: React.FC<HelpCenterModalProps> = ({
       ],
     },
     {
+      id: 'escala',
+      tab: 'escala',
+      icon: CalendarDays,
+      title: 'Escala de Folgas & Revezamento',
+      group: 'Ferramentas',
+      summary: 'Quadro semanal e mensal de horários e folgas (6x1 ou 5x2) em Ferramentas > Escala.',
+      bullets: [
+        'Importação de CSV de funcionários com seleção individual e vínculo rápido com a empresa ativa.',
+        'Cálculo automático respeitando carga horária semanal, feriados e mínimo de presentes por dia.',
+        'Ajuste por IA em linguagem natural, clique direto na célula (FOLGA*) e exportação em PDF ou Impressão.',
+      ],
+    },
+    {
       id: 'database',
       tab: 'database',
       icon: Database,
@@ -177,6 +191,12 @@ export const HelpCenterModal: React.FC<HelpCenterModalProps> = ({
   ];
 
   const novidades = [
+    {
+      icon: CalendarDays,
+      badge: 'Novo',
+      title: 'Escala de Folgas & Revezamento (Ferramentas > Escala)',
+      desc: 'Novo submenu em Ferramentas para montar escalas 6x1 ou 5x2 a partir de CSV, ajustar folgas via IA ou clique na célula e gerar relatório em PDF.',
+    },
     {
       icon: Building2,
       badge: 'Novo na v1.3',
