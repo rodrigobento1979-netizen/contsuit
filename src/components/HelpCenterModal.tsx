@@ -156,7 +156,7 @@ export const HelpCenterModal: React.FC<HelpCenterModalProps> = ({
       icon: CalendarDays,
       title: 'Escala de Folgas & Revezamento',
       group: 'Ferramentas',
-      summary: 'Quadro semanal e mensal de horários e folgas (6x1 ou 5x2) em Ferramentas > Escala.',
+      summary: 'Quadro semanal e mensal de horários e folgas (6x1, 5x2 ou 12x36) em Ferramentas > Escala.',
       bullets: [
         'Importação de CSV de funcionários com seleção individual e vínculo rápido com a empresa ativa.',
         'Cálculo automático respeitando carga horária semanal, feriados e mínimo de presentes por dia.',
@@ -195,7 +195,7 @@ export const HelpCenterModal: React.FC<HelpCenterModalProps> = ({
       icon: CalendarDays,
       badge: 'Novo',
       title: 'Escala de Folgas & Revezamento (Ferramentas > Escala)',
-      desc: 'Novo submenu em Ferramentas para montar escalas 6x1 ou 5x2 a partir de CSV, ajustar folgas via IA ou clique na célula e gerar relatório em PDF.',
+      desc: 'Novo submenu em Ferramentas para montar escalas 6x1, 5x2 ou 12x36 a partir de CSV, ajustar folgas via IA ou clique na célula e gerar relatório em PDF.',
     },
     {
       icon: Building2,

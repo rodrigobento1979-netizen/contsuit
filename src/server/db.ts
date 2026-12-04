@@ -353,6 +353,140 @@ function ensureDataDir() {
   }
 }
 
+function isSscontCompanyRecord(c?: Partial<Company>): boolean {
+  if (!c) return false;
+  if (c.id === 'comp-mwnyagyf') return true;
+  const text = `${c.name || ''} ${c.fantasyName || ''} ${c.createdByName || ''}`.toLowerCase();
+  const email = `${c.contactEmail || ''} ${c.createdByEmail || ''}`.toLowerCase();
+  return text.includes('sscont') || email.includes('secsscont@gmail.com');
+}
+
+function isSscontDocumentRecord(d?: Partial<CompanyDocument>): boolean {
+  if (!d) return false;
+  if (d.companyId === 'comp-mwnyagyf') return true;
+  const text = `${d.issuerOrBank || ''} ${d.summary || ''} ${d.uploadedBy || ''}`.toLowerCase();
+  return text.includes('sscont');
+}
+
+export function repairOrphanDocumentsInMemory(db: SystemData): boolean {
+  if (!Array.isArray(db.documents) || !Array.isArray(db.companies)) return false;
+  const companies = db.companies;
+  const users = Array.isArray(db.users) ? db.users : [];
+  const delSet = new Set(db.deletedDocumentIds || []);
+  const compById = new Map<string, Company>();
+  companies.forEach((c) => {
+    if (c?.id) compById.set(c.id, c);
+  });
+
+  let mutated = false;
+
+  for (const doc of db.documents) {
+    if (!doc || !doc.id || delSet.has(doc.id)) continue;
+    if (doc.companyId && doc.companyId !== 'comp-fallback' && compById.has(doc.companyId)) {
+      continue;
+    }
+
+    let resolvedCompanyId: string | undefined;
+
+    // 1. Match by detected CNPJ
+    const docCnpjDigits = (doc.detectedCnpj || '').replace(/\D/g, '');
+    if (docCnpjDigits.length === 14) {
+      const byCnpj = companies.find(
+        (c) => c.id !== 'comp-master' && (c.cnpj || '').replace(/\D/g, '') === docCnpjDigits
+      ) || companies.find((c) => (c.cnpj || '').replace(/\D/g, '') === docCnpjDigits);
+      if (byCnpj) resolvedCompanyId = byCnpj.id;
+    }
+
+    // 2. Match by uploadedBy matching user name or email
+    if (!resolvedCompanyId && doc.uploadedBy) {
+      const normUp = doc.uploadedBy.toLowerCase().trim();
+      const matchedUser = users.find(
+        (u) =>
+          u.email?.toLowerCase().trim() === normUp ||
+          u.name?.toLowerCase().trim() === normUp ||
+          (normUp.length >= 4 && u.name?.toLowerCase().includes(normUp))
+      );
+      if (matchedUser?.companyId && compById.has(matchedUser.companyId)) {
+        resolvedCompanyId = matchedUser.companyId;
+      }
+    }
+
+    // 3. Match by issuerOrBank / summary against companies
+    if (!resolvedCompanyId) {
+      const haystack = `${doc.issuerOrBank || ''} ${doc.summary || ''}`.toLowerCase();
+      if (haystack.trim()) {
+        const matchedComp = companies.find((c) => {
+          if (c.id === 'comp-master') return false;
+          const fn = (c.fantasyName || '').toLowerCase().trim();
+          const nm = (c.name || '').toLowerCase().trim();
+          const cn = (c.createdByName || '').toLowerCase().trim();
+          return (
+            (fn.length >= 3 && haystack.includes(fn)) ||
+            (nm.length >= 4 && haystack.includes(nm)) ||
+            (cn.length >= 4 && haystack.includes(cn))
+          );
+        });
+        if (matchedComp) resolvedCompanyId = matchedComp.id;
+      }
+    }
+
+    // 4. SSCONT-specific fallback (prefer synced SSCONT company, else comp-avr-01)
+    if (!resolvedCompanyId && isSscontDocumentRecord(doc)) {
+      const sscontComp =
+        companies.find((c) => c.id !== 'comp-master' && c.id !== 'comp-avr-01' && isSscontCompanyRecord(c)) ||
+        compById.get('comp-avr-01');
+      if (sscontComp) resolvedCompanyId = sscontComp.id;
+    }
+
+    if (resolvedCompanyId && resolvedCompanyId !== doc.companyId) {
+      doc.companyId = resolvedCompanyId;
+      mutated = true;
+    }
+  }
+
+  // Mirror SSCONT scanned documents into any synced Firestore SSCONT company (e.g., SSCONT folder in Explorer)
+  const sscontTargetCompanies = companies.filter(
+    (c) => c.id && c.id !== 'comp-master' && c.id !== 'comp-avr-01' && isSscontCompanyRecord(c)
+  );
+  if (sscontTargetCompanies.length > 0) {
+    const baseSscontDocs = db.documents.filter(
+      (d) =>
+        d &&
+        d.id &&
+        !d.id.includes('__') &&
+        !delSet.has(d.id) &&
+        isSscontDocumentRecord(d) &&
+        compById.has(d.companyId)
+    );
+
+    for (const targetComp of sscontTargetCompanies) {
+      const existingInTarget = db.documents.filter((d) => d.companyId === targetComp.id);
+      for (const src of baseSscontDocs) {
+        if (src.companyId === targetComp.id) continue;
+        const mirroredId = `${src.id}__${targetComp.id}`;
+        if (delSet.has(mirroredId)) continue;
+        const alreadyPresent = existingInTarget.some(
+          (ex) =>
+            ex.id === mirroredId ||
+            ex.id === src.id ||
+            (ex.fileName === src.fileName && ex.uploadedAt === src.uploadedAt && ex.fileSize === src.fileSize)
+        );
+        if (!alreadyPresent) {
+          db.documents.push({
+            ...src,
+            id: mirroredId,
+            companyId: targetComp.id,
+            hasOriginalFile: Boolean(src.fileBase64 || src.hasOriginalFile),
+          });
+          mutated = true;
+        }
+      }
+    }
+  }
+
+  return mutated;
+}
+
 export function loadDb(): SystemData {
   try {
     ensureDataDir();
@@ -360,7 +494,7 @@ export function loadDb(): SystemData {
       const content = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(content);
       // Merge with initial in case some keys were added
-      memoryDb = {
+      const loaded: SystemData = {
         users: parsed.users || INITIAL_DATA.users,
         companies: parsed.companies || INITIAL_DATA.companies,
         assets: parsed.assets || INITIAL_DATA.assets,
@@ -374,6 +508,11 @@ export function loadDb(): SystemData {
         emailSettings: parsed.emailSettings,
         inboxSettings: parsed.inboxSettings,
       };
+      const repaired = repairOrphanDocumentsInMemory(loaded);
+      memoryDb = loaded;
+      if (repaired) {
+        saveDb(loaded);
+      }
       return memoryDb;
     }
   } catch (err) {
@@ -455,6 +594,7 @@ export function upsertCompany(company: Partial<Company> & { id: string }) {
       id: existing.id,
       createdAt: existing.createdAt,
     };
+    repairOrphanDocumentsInMemory(db);
     saveDb(db);
     return db.companies[idx];
   }
@@ -479,6 +619,7 @@ export function upsertCompany(company: Partial<Company> & { id: string }) {
     createdAt: company.createdAt || new Date().toISOString(),
   };
   db.companies.push(created);
+  repairOrphanDocumentsInMemory(db);
   saveDb(db);
   return created;
 }
@@ -551,6 +692,7 @@ export function upsertUser(user: Partial<User> & { email: string }) {
       status: user.status || existing.status || 'active',
       createdAt: existing.createdAt,
     };
+    repairOrphanDocumentsInMemory(db);
     saveDb(db);
     return db.users[idx];
   }
@@ -569,6 +711,7 @@ export function upsertUser(user: Partial<User> & { email: string }) {
     invitedAt: user.invitedAt,
   };
   db.users.push(created);
+  repairOrphanDocumentsInMemory(db);
   saveDb(db);
   return created;
 }

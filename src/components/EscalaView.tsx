@@ -10,6 +10,8 @@ import {
   Building2,
   Loader2,
   RotateCcw,
+  Check,
+  X,
 } from 'lucide-react';
 import { Company } from '../types';
 import {
@@ -70,6 +72,15 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
   const [pdfMessage, setPdfMessage] = useState<string>('');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
+  const [editingCell, setEditingCell] = useState<{
+    empIdx: number;
+    dateIso: string;
+    weekDates: string[];
+    start: string;
+    end: string;
+    applyAllWeek: boolean;
+    hadCustom: boolean;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -93,11 +104,17 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
   }, [activeCfg.month]);
 
   const scheduleSubtext = useMemo(() => {
+    if (activeCfg.model === '12x36') {
+      return `${monthLabel} · Turno ${activeCfg.open} às ${activeCfg.close} · Escala 12x36 (dias alternados, inclusive sáb/dom)`;
+    }
     const hoursStr = String(activeCfg.hours).replace('.', ',');
     const satText = activeCfg.sat
       ? `Sáb ${activeCfg.satOpen} às ${activeCfg.satClose}`
       : 'Sáb fechado';
-    return `${monthLabel} · Seg a Sex ${activeCfg.open} às ${activeCfg.close} · ${satText} · ${hoursStr}h semanais · ${activeCfg.model}`;
+    const sunText = activeCfg.sun
+      ? `Dom ${activeCfg.sunOpen} às ${activeCfg.sunClose}`
+      : 'Dom fechado';
+    return `${monthLabel} · Seg a Sex ${activeCfg.open} às ${activeCfg.close} · ${satText} · ${sunText} · ${hoursStr}h semanais · ${activeCfg.model}`;
   }, [activeCfg, monthLabel]);
 
   const pushHistory = (cfgToSave: ScheduleConfig, ovToSave: ScheduleOverrides) => {
@@ -114,6 +131,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
     setOverrides({});
     setHistory([]);
     setAiReply(null);
+    setEditingCell(null);
   };
 
   const handleLoadCsvFile = (file?: File | null) => {
@@ -167,19 +185,25 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
   };
 
   const handleGenerateSchedule = () => {
+    const is12x36 = formCfg.model === '12x36';
+    const rawLunch = Number(formCfg.lunch);
     const normalized: ScheduleConfig = {
       ...formCfg,
-      open: formCfg.open || '08:00',
-      close: formCfg.close || '18:00',
-      hours: Math.min(44, Math.max(20, Number(formCfg.hours) || 44)),
-      lunch: Math.max(15, Number(formCfg.lunch) || 60),
+      open: formCfg.open || (is12x36 ? '07:00' : '08:00'),
+      close: formCfg.close || (is12x36 ? '19:00' : '18:00'),
+      hours: Math.min(is12x36 ? 48 : 44, Math.max(20, Number(formCfg.hours) || (is12x36 ? 36 : 44))),
+      lunch: Number.isFinite(rawLunch) ? Math.max(0, rawLunch) : 60,
       min: Math.max(1, Number(formCfg.min) || 1),
       satOpen: formCfg.satOpen || '08:00',
       satClose: formCfg.satClose || '12:00',
+      sunOpen: formCfg.sunOpen || '08:00',
+      sunClose: formCfg.sunClose || '12:00',
       month: formCfg.month || '2026-12',
+      autoRebalance: formCfg.autoRebalance !== false,
     };
     setFormCfg(normalized);
     setActiveCfg(normalized);
+    setEditingCell(null);
   };
 
   const handleCellToggle = (empIdx: number, dateIso: string, wasWork: boolean) => {
@@ -189,6 +213,9 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
       const curr = next[empIdx] || {};
       curr.offDates = (curr.offDates || []).filter((d) => d !== dateIso);
       curr.workDates = (curr.workDates || []).filter((d) => d !== dateIso);
+      if (curr.customTimes) {
+        delete curr.customTimes[dateIso];
+      }
       if (wasWork) {
         curr.offDates.push(dateIso);
       } else {
@@ -197,6 +224,62 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
       next[empIdx] = curr;
       return next;
     });
+    setEditingCell(null);
+  };
+
+  const handleSaveCustomCellTime = () => {
+    if (!editingCell) return;
+    const { empIdx, dateIso, weekDates, start, end, applyAllWeek } = editingCell;
+    const timeRe = /^\d\d:\d\d$/;
+    if (!timeRe.test(start) || !timeRe.test(end)) return;
+
+    pushHistory(activeCfg, overrides);
+    setOverrides((prev) => {
+      const next: ScheduleOverrides = JSON.parse(JSON.stringify(prev));
+      const curr = next[empIdx] || {};
+      curr.customTimes = curr.customTimes || {};
+      curr.offDates = curr.offDates || [];
+      curr.workDates = curr.workDates || [];
+
+      if (applyAllWeek) {
+        // Apply custom time to all currently working open days of this employee in that week
+        const wkObj = built.weeks.find((w) => w.dates[0] === weekDates[0]);
+        const rowObj = wkObj?.rows[empIdx];
+        weekDates.forEach((d, k) => {
+          const cellAtDay = rowObj?.cells[k];
+          if (d === dateIso || (cellAtDay && cellAtDay.t === 'w')) {
+            curr.customTimes![d] = { a: start, b: end };
+            curr.offDates = curr.offDates!.filter((x) => x !== d);
+            if (!curr.workDates!.includes(d)) curr.workDates!.push(d);
+          }
+        });
+      } else {
+        curr.customTimes[dateIso] = { a: start, b: end };
+        curr.offDates = curr.offDates.filter((d) => d !== dateIso);
+        if (!curr.workDates.includes(dateIso)) {
+          curr.workDates.push(dateIso);
+        }
+      }
+
+      next[empIdx] = curr;
+      return next;
+    });
+    setEditingCell(null);
+  };
+
+  const handleResetCustomCellTime = () => {
+    if (!editingCell) return;
+    const { empIdx, dateIso } = editingCell;
+    pushHistory(activeCfg, overrides);
+    setOverrides((prev) => {
+      const next: ScheduleOverrides = JSON.parse(JSON.stringify(prev));
+      const curr = next[empIdx];
+      if (curr?.customTimes) {
+        delete curr.customTimes[dateIso];
+      }
+      return next;
+    });
+    setEditingCell(null);
   };
 
   const handleUndo = () => {
@@ -247,12 +330,15 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
       if (timeRe.test(c.close || '')) nextCfg.close = c.close;
       if (timeRe.test(c.satOpen || '')) nextCfg.satOpen = c.satOpen;
       if (timeRe.test(c.satClose || '')) nextCfg.satClose = c.satClose;
+      if (timeRe.test(c.sunOpen || '')) nextCfg.sunOpen = c.sunOpen;
+      if (timeRe.test(c.sunClose || '')) nextCfg.sunClose = c.sunClose;
       if (Number.isInteger(c.min) && c.min > 0) nextCfg.min = c.min;
       if (typeof c.sat === 'boolean') nextCfg.sat = c.sat;
-      if (typeof c.hours === 'number' && c.hours >= 20 && c.hours <= 44) {
+      if (typeof c.sun === 'boolean') nextCfg.sun = c.sun;
+      if (typeof c.hours === 'number' && c.hours >= 20 && c.hours <= 48) {
         nextCfg.hours = c.hours;
       }
-      if (c.model === '6x1' || c.model === '5x2') {
+      if (c.model === '6x1' || c.model === '5x2' || c.model === '12x36') {
         nextCfg.model = c.model;
       }
 
@@ -269,6 +355,9 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
           p.workDates = (p.workDates || []).filter(
             (x) => !validOff.includes(x)
           );
+          if (p.customTimes) {
+            validOff.forEach((x: string) => delete p.customTimes![x]);
+          }
         }
         if (Array.isArray(v.workDates)) {
           const validWork = v.workDates.filter((x: string) => ISO_REGEX.test(x));
@@ -276,6 +365,20 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
           p.offDates = (p.offDates || []).filter(
             (x) => !validWork.includes(x)
           );
+        }
+        if (v.customTimes && typeof v.customTimes === 'object') {
+          p.customTimes = p.customTimes || {};
+          Object.entries(v.customTimes).forEach(([dKey, times]: [string, any]) => {
+            if (
+              ISO_REGEX.test(dKey) &&
+              times &&
+              timeRe.test(times.a || '') &&
+              timeRe.test(times.b || '')
+            ) {
+              p.customTimes![dKey] = { a: times.a, b: times.b };
+              p.offDates = (p.offDates || []).filter((x) => x !== dKey);
+            }
+          });
         }
         if (Array.isArray(v.vacation)) {
           const validVac = v.vacation.filter(
@@ -324,6 +427,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
   const handlePrintSchedule = async () => {
     try {
       setIsPrinting(true);
+      const is12x36Print = activeCfg.model === '12x36';
       const weeksHtml = built.weeks
         .map((wk) => {
           const headCells = wk.dates
@@ -352,7 +456,9 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                   )}</td>`;
                 })
                 .join('');
-              const lowHours = r.mins < activeCfg.hours * 60;
+              const lowHours = is12x36Print
+                ? r.mins < 30 * 60
+                : r.mins < activeCfg.hours * 60;
               return `<tr>
                 <td style="text-align:left;background:#f8fafc;">
                   <strong>${escapeHtml(r.e.n)}</strong><br/>
@@ -385,9 +491,11 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                   <th style="text-align:left;background:#004d40;color:#fff;">Funcionário</th>
                   ${headCells
                     .replace(/<th>/g, '<th style="background:#004d40;color:#fff;">')}
-                  <th style="background:#004d40;color:#fff;">Horas<br/><small>limite ${String(
-                    activeCfg.hours
-                  ).replace('.', ',')}h</small></th>
+                  <th style="background:#004d40;color:#fff;">Horas<br/><small>${
+                    is12x36Print
+                      ? 'ciclo 12x36'
+                      : `limite ${String(activeCfg.hours).replace('.', ',')}h`
+                  }</small></th>
                 </tr>
               </thead>
               <tbody>
@@ -404,13 +512,24 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
         .join('');
 
       const summaryChipsHtml = built.sum
-        .map(
-          (s) =>
-            `<span style="display:inline-block;border:1px solid #cbd5e1;border-radius:999px;padding:3px 8px;margin:2px 4px 2px 0;font-size:9px;background:#f8fafc;">
-              <strong>${escapeHtml(s.e.n.split(' ')[0])}:</strong> ${s.f} folga(s) Seg–Sáb, ${s.sb} sábado(s)
-            </span>`
+        .map((s) =>
+          is12x36Print
+            ? `<span style="display:inline-block;border:1px solid #cbd5e1;border-radius:999px;padding:3px 8px;margin:2px 4px 2px 0;font-size:9px;background:#f8fafc;">
+                <strong>${escapeHtml(s.e.n.split(' ')[0])}:</strong> ${s.w ?? 0} plantão(ões), ${s.f} folga(s) 36h
+              </span>`
+            : activeCfg.sun
+            ? `<span style="display:inline-block;border:1px solid #cbd5e1;border-radius:999px;padding:3px 8px;margin:2px 4px 2px 0;font-size:9px;background:#f8fafc;">
+                <strong>${escapeHtml(s.e.n.split(' ')[0])}:</strong> ${s.f} folga(s) Seg–Dom (${s.sb} sáb, ${s.dm ?? 0} dom)
+              </span>`
+            : `<span style="display:inline-block;border:1px solid #cbd5e1;border-radius:999px;padding:3px 8px;margin:2px 4px 2px 0;font-size:9px;background:#f8fafc;">
+                <strong>${escapeHtml(s.e.n.split(' ')[0])}:</strong> ${s.f} folga(s) Seg–Sáb, ${s.sb} sábado(s)
+              </span>`
         )
         .join('');
+
+      const printLegend = is12x36Print
+        ? 'Legenda: Verde-água = Turma A (dias pares) | Âmbar = Turma B (dias ímpares) | Cinza = Folga 36h / Feriado. FOLGA* = Folga manual.'
+        : 'Legenda: Verde-água = Manhã | Âmbar = Tarde | Cinza = Sábado/Folga. FOLGA* = Folga manual.';
 
       const bodyHtml = `<section class="report-page">
         <div class="report-header" style="border-bottom:3px solid #004d40;">
@@ -433,7 +552,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
           <div>${summaryChipsHtml}</div>
         </div>
         <div class="page-footer" style="margin-top:10px;">
-          <span>Legenda: Verde-água = Manhã | Âmbar = Tarde | Cinza = Sábado/Folga. FOLGA* = Folga manual.</span>
+          <span>${printLegend}</span>
           <span>ContSuite • Gerado em ${new Date().toLocaleDateString('pt-BR')}</span>
         </div>
       </section>`;
@@ -564,7 +683,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
 
         <div className="flex flex-wrap gap-3 items-end text-xs">
           <label className="flex flex-col gap-1 font-semibold text-slate-600">
-            <span>Seg a Sex: abre</span>
+            <span>{formCfg.model === '12x36' ? 'Turno 12x36: entrada' : 'Seg a Sex: abre'}</span>
             <input
               type="time"
               value={formCfg.open}
@@ -574,7 +693,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
           </label>
 
           <label className="flex flex-col gap-1 font-semibold text-slate-600">
-            <span>Seg a Sex: fecha</span>
+            <span>{formCfg.model === '12x36' ? 'Turno 12x36: saída' : 'Seg a Sex: fecha'}</span>
             <input
               type="time"
               value={formCfg.close}
@@ -583,55 +702,100 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
             />
           </label>
 
-          <label className="flex flex-col gap-1 font-semibold text-slate-600">
-            <span>Sábado: abre</span>
-            <input
-              type="time"
-              value={formCfg.satOpen}
-              onChange={(e) => setFormCfg((p) => ({ ...p, satOpen: e.target.value }))}
-              className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b]"
-            />
-          </label>
+          {formCfg.model !== '12x36' && formCfg.sat && (
+            <>
+              <label className="flex flex-col gap-1 font-semibold text-slate-600">
+                <span>Sábado: abre</span>
+                <input
+                  type="time"
+                  value={formCfg.satOpen}
+                  onChange={(e) => setFormCfg((p) => ({ ...p, satOpen: e.target.value }))}
+                  className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b]"
+                />
+              </label>
 
-          <label className="flex flex-col gap-1 font-semibold text-slate-600">
-            <span>Sábado: fecha</span>
-            <input
-              type="time"
-              value={formCfg.satClose}
-              onChange={(e) => setFormCfg((p) => ({ ...p, satClose: e.target.value }))}
-              className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b]"
-            />
-          </label>
+              <label className="flex flex-col gap-1 font-semibold text-slate-600">
+                <span>Sábado: fecha</span>
+                <input
+                  type="time"
+                  value={formCfg.satClose}
+                  onChange={(e) => setFormCfg((p) => ({ ...p, satClose: e.target.value }))}
+                  className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b]"
+                />
+              </label>
+            </>
+          )}
 
-          <label className="flex flex-col gap-1 font-semibold text-slate-600">
-            <span>Horas semanais por pessoa</span>
-            <input
-              type="number"
-              min={20}
-              max={44}
-              step={0.5}
-              value={formCfg.hours}
-              onChange={(e) =>
-                setFormCfg((p) => ({ ...p, hours: Number(e.target.value) }))
-              }
-              className="w-28 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#00897b]"
-            />
-          </label>
+          {formCfg.model !== '12x36' && formCfg.sun && (
+            <>
+              <label className="flex flex-col gap-1 font-semibold text-slate-600">
+                <span>Domingo: abre</span>
+                <input
+                  type="time"
+                  value={formCfg.sunOpen}
+                  onChange={(e) => setFormCfg((p) => ({ ...p, sunOpen: e.target.value }))}
+                  className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b]"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 font-semibold text-slate-600">
+                <span>Domingo: fecha</span>
+                <input
+                  type="time"
+                  value={formCfg.sunClose}
+                  onChange={(e) => setFormCfg((p) => ({ ...p, sunClose: e.target.value }))}
+                  className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b]"
+                />
+              </label>
+            </>
+          )}
+
+          {formCfg.model !== '12x36' && (
+            <label className="flex flex-col gap-1 font-semibold text-slate-600">
+              <span>Horas semanais por pessoa</span>
+              <input
+                type="number"
+                min={20}
+                max={44}
+                step={0.5}
+                value={formCfg.hours}
+                onChange={(e) =>
+                  setFormCfg((p) => ({ ...p, hours: Number(e.target.value) }))
+                }
+                className="w-28 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#00897b]"
+              />
+            </label>
+          )}
 
           <label className="flex flex-col gap-1 font-semibold text-slate-600">
             <span>Modelo de escala</span>
             <select
               value={formCfg.model}
-              onChange={(e) =>
-                setFormCfg((p) => ({
-                  ...p,
-                  model: e.target.value === '5x2' ? '5x2' : '6x1',
-                }))
-              }
+              onChange={(e) => {
+                const val = e.target.value;
+                const nextModel: ScheduleConfig['model'] =
+                  val === '12x36' ? '12x36' : val === '5x2' ? '5x2' : '6x1';
+                setFormCfg((p) => {
+                  const next = { ...p, model: nextModel };
+                  if (nextModel === '12x36') {
+                    if (p.open === '08:00' && p.close === '18:00') {
+                      next.open = '07:00';
+                      next.close = '19:00';
+                    }
+                  } else if (p.model === '12x36') {
+                    if (p.open === '07:00' && p.close === '19:00') {
+                      next.open = '08:00';
+                      next.close = '18:00';
+                    }
+                  }
+                  return next;
+                });
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b] cursor-pointer"
             >
-              <option value="6x1">6x1 (folga no domingo, sábado em rodízio)</option>
+              <option value="6x1">6x1 (6 dias de trabalho e 1 folga semanal)</option>
               <option value="5x2">5x2 (duas folgas por semana)</option>
+              <option value="12x36">12x36 (12h de trabalho por 36h de descanso)</option>
             </select>
           </label>
 
@@ -645,19 +809,21 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
             />
           </label>
 
-          <label className="flex flex-col gap-1 font-semibold text-slate-600">
-            <span>Turnos</span>
-            <select
-              value={formCfg.rot ? '1' : '0'}
-              onChange={(e) =>
-                setFormCfg((p) => ({ ...p, rot: e.target.value === '1' }))
-              }
-              className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b] cursor-pointer"
-            >
-              <option value="0">Fixos (manhã ou tarde)</option>
-              <option value="1">Alternar a cada semana</option>
-            </select>
-          </label>
+          {formCfg.model !== '12x36' && (
+            <label className="flex flex-col gap-1 font-semibold text-slate-600">
+              <span>Turnos</span>
+              <select
+                value={formCfg.rot ? '1' : '0'}
+                onChange={(e) =>
+                  setFormCfg((p) => ({ ...p, rot: e.target.value === '1' }))
+                }
+                className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#00897b] cursor-pointer"
+              >
+                <option value="0">Fixos (manhã ou tarde)</option>
+                <option value="1">Alternar a cada semana</option>
+              </select>
+            </label>
+          )}
 
           <label className="flex flex-col gap-1 font-semibold text-slate-600">
             <span>Feriados / dias fechados</span>
@@ -674,7 +840,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
             <span>Intervalo (min)</span>
             <input
               type="number"
-              min={15}
+              min={0}
               max={120}
               step={15}
               value={formCfg.lunch}
@@ -699,15 +865,29 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
             />
           </label>
 
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-semibold text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={formCfg.sat}
-              onChange={(e) => setFormCfg((p) => ({ ...p, sat: e.target.checked }))}
-              className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] cursor-pointer"
-            />
-            <span>Abre aos sábados</span>
-          </label>
+          {formCfg.model !== '12x36' && (
+            <>
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formCfg.sat}
+                  onChange={(e) => setFormCfg((p) => ({ ...p, sat: e.target.checked }))}
+                  className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] cursor-pointer"
+                />
+                <span>Abre aos sábados</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formCfg.sun}
+                  onChange={(e) => setFormCfg((p) => ({ ...p, sun: e.target.checked }))}
+                  className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] cursor-pointer"
+                />
+                <span>Abre aos domingos</span>
+              </label>
+            </>
+          )}
 
           <button
             type="button"
@@ -719,22 +899,40 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
         </div>
 
         <p className="text-[11px] text-slate-500">
-          A carga semanal e o modelo de escala dependem da lei e da convenção coletiva em vigor. Confirme com o seu contador antes de adotar.
+          {formCfg.model === '12x36'
+            ? 'No modelo 12x36 (CLT Art. 59-A), os funcionários se alternam em Turma A (dias pares) e Turma B (dias ímpares), trabalhando 12h por 36h de descanso contínuo. Aceita turnos diurnos (ex.: 07:00 às 19:00) ou noturnos (ex.: 19:00 às 07:00) e intervalo 0 min se indenizado.'
+            : 'A carga semanal e o modelo de escala dependem da lei e da convenção coletiva em vigor. Caso abra aos domingos, o sistema distribui o DSR rotativo entre os dias abertos. Confirme com o seu contador antes de adotar.'}
         </p>
       </section>
 
       {/* CARD 3: Ajustar as folgas */}
       <section className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-2.5">
-        <div>
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2.5">
-            <span className="w-6 h-6 rounded-full bg-[#00897b] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-              3
-            </span>
-            <span>Ajustar as folgas</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5 ml-8.5">
-            Peça por texto à IA ou clique direto em uma célula do quadro para alternar folga e trabalho.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2.5">
+              <span className="w-6 h-6 rounded-full bg-[#00897b] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                3
+              </span>
+              <span>Ajustar horários e folgas</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5 ml-8.5">
+              Peça por texto à IA ou clique em qualquer caixa do quadro para alterar o horário diretamente ou alternar folga.
+            </p>
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-50/70 border border-teal-200 text-xs font-semibold text-[#004d40] cursor-pointer self-start sm:self-auto">
+            <input
+              type="checkbox"
+              checked={activeCfg.autoRebalance !== false}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setFormCfg((p) => ({ ...p, autoRebalance: checked }));
+                setActiveCfg((p) => ({ ...p, autoRebalance: checked }));
+              }}
+              className="rounded border-teal-300 text-[#00897b] focus:ring-[#00897b] cursor-pointer"
+            />
+            <span>Reajustar escala ao alterar um dia</span>
+          </label>
         </div>
 
         <textarea
@@ -849,7 +1047,9 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                         <th className="py-2 px-2 text-center text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           <div>Horas</div>
                           <small className="font-normal normal-case tracking-normal text-slate-400">
-                            limite {String(activeCfg.hours).replace('.', ',')}h
+                            {activeCfg.model === '12x36'
+                              ? 'ciclo 12x36'
+                              : `limite ${String(activeCfg.hours).replace('.', ',')}h`}
                           </small>
                         </th>
                       </tr>
@@ -869,6 +1069,112 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
 
                           {r.cells.map((cell, cIdx) => {
                             const canToggle = Boolean(cell.tog && cell.d && cell.i !== undefined);
+                            const isEditingThisCell =
+                              editingCell &&
+                              cell.d &&
+                              cell.i !== undefined &&
+                              editingCell.empIdx === cell.i &&
+                              editingCell.dateIso === cell.d;
+
+                            if (isEditingThisCell && editingCell) {
+                              return (
+                                <td
+                                  key={cIdx}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="p-1.5 rounded-lg bg-white border-2 border-[#00897b] shadow-sm min-w-[116px] align-top"
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[9px] font-bold text-slate-400 w-5">De</span>
+                                      <input
+                                        type="time"
+                                        value={editingCell.start}
+                                        onChange={(e) =>
+                                          setEditingCell((prev) =>
+                                            prev ? { ...prev, start: e.target.value } : null
+                                          )
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') handleSaveCustomCellTime();
+                                          if (e.key === 'Escape') setEditingCell(null);
+                                        }}
+                                        className="w-full text-[10px] font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-[#00897b]"
+                                      />
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[9px] font-bold text-slate-400 w-5">Até</span>
+                                      <input
+                                        type="time"
+                                        value={editingCell.end}
+                                        onChange={(e) =>
+                                          setEditingCell((prev) =>
+                                            prev ? { ...prev, end: e.target.value } : null
+                                          )
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') handleSaveCustomCellTime();
+                                          if (e.key === 'Escape') setEditingCell(null);
+                                        }}
+                                        className="w-full text-[10px] font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-[#00897b]"
+                                      />
+                                    </div>
+                                    <label className="flex items-center gap-1 text-[9px] text-slate-600 font-medium cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={editingCell.applyAllWeek}
+                                        onChange={(e) =>
+                                          setEditingCell((prev) =>
+                                            prev ? { ...prev, applyAllWeek: e.target.checked } : null
+                                          )
+                                        }
+                                        className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] w-3 h-3"
+                                      />
+                                      <span>Semana toda</span>
+                                    </label>
+                                    <div className="flex items-center gap-1 pt-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={handleSaveCustomCellTime}
+                                        title="Aplicar horário e reajustar quadro"
+                                        className="flex-1 inline-flex items-center justify-center gap-0.5 px-1.5 py-0.5 rounded bg-[#00897b] hover:bg-[#00796b] text-white text-[9px] font-bold cursor-pointer"
+                                      >
+                                        <Check className="w-2.5 h-2.5" />
+                                        <span>OK</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleCellToggle(editingCell.empIdx, editingCell.dateIso, true)
+                                        }
+                                        title="Marcar folga neste dia"
+                                        className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[9px] font-bold cursor-pointer"
+                                      >
+                                        Folga
+                                      </button>
+                                      {editingCell.hadCustom && (
+                                        <button
+                                          type="button"
+                                          onClick={handleResetCustomCellTime}
+                                          title="Voltar ao horário padrão"
+                                          className="p-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-800 cursor-pointer"
+                                        >
+                                          <RotateCcw className="w-2.5 h-2.5" />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingCell(null)}
+                                        title="Cancelar (Esc)"
+                                        className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                      >
+                                        <X className="w-2.5 h-2.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </td>
+                              );
+                            }
+
                             if (cell.t === 'w') {
                               const shiftClass =
                                 cell.sh === 'A'
@@ -881,14 +1187,24 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                                   key={cIdx}
                                   onClick={() =>
                                     canToggle &&
-                                    handleCellToggle(cell.i!, cell.d!, true)
+                                    setEditingCell({
+                                      empIdx: cell.i!,
+                                      dateIso: cell.d!,
+                                      weekDates: wk.dates,
+                                      start: cell.a || activeCfg.open,
+                                      end: cell.b || activeCfg.close,
+                                      applyAllWeek: false,
+                                      hadCustom: Boolean(cell.custom),
+                                    })
                                   }
                                   title={
                                     canToggle
-                                      ? 'Clique para alternar folga e trabalho'
+                                      ? 'Clique para editar horário na caixa ou marcar folga'
                                       : undefined
                                   }
                                   className={`py-1.5 px-1.5 rounded-lg text-center transition ${shiftClass} ${
+                                    cell.custom ? 'ring-1 ring-[#00897b]/60' : ''
+                                  } ${
                                     canToggle
                                       ? 'cursor-pointer hover:ring-2 hover:ring-[#00897b]'
                                       : ''
@@ -896,6 +1212,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                                 >
                                   <strong className="block text-[11px] font-bold">
                                     {cell.a}–{cell.b}
+                                    {cell.custom ? ' *' : ''}
                                   </strong>
                                   <small className="block text-[10px] opacity-80">
                                     {cell.l ? `alm ${cell.l}` : 'sem intervalo'}
@@ -913,7 +1230,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                                 }
                                 title={
                                   canToggle
-                                    ? 'Clique para alternar folga e trabalho'
+                                    ? 'Clique para colocar trabalho neste dia'
                                     : undefined
                                 }
                                 className={`py-1.5 px-1.5 rounded-lg text-center bg-slate-200/75 text-slate-600 font-semibold text-[11px] transition ${
@@ -929,7 +1246,9 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
 
                           <td
                             className={`py-1.5 px-2 text-center font-mono text-xs ${
-                              r.mins < activeCfg.hours * 60
+                              (activeCfg.model === '12x36'
+                                ? r.mins < 30 * 60
+                                : r.mins < activeCfg.hours * 60)
                                 ? 'text-amber-700 font-bold'
                                 : 'text-slate-600 font-semibold'
                             }`}
@@ -994,7 +1313,11 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                 <strong className="text-slate-900 mr-1">
                   {s.e.n.split(' ')[0]}:
                 </strong>
-                {s.f} folga(s) Seg–Sáb, {s.sb} sábado(s)
+                {activeCfg.model === '12x36'
+                  ? `${s.w ?? 0} plantão(ões), ${s.f} folga(s) 36h`
+                  : activeCfg.sun
+                  ? `${s.f} folga(s) Seg–Dom (${s.sb} sáb, ${s.dm ?? 0} dom)`
+                  : `${s.f} folga(s) Seg–Sáb, ${s.sb} sábado(s)`}
               </span>
             ))}
           </div>
@@ -1005,19 +1328,21 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-[#b2dfdb] border border-[#00897b]/40 inline-block" />
-              Turno da manhã
+              {activeCfg.model === '12x36' ? 'Turma A (dias pares)' : 'Turno da manhã'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-amber-200 border border-amber-400/50 inline-block" />
-              Turno da tarde
+              {activeCfg.model === '12x36' ? 'Turma B (dias ímpares)' : 'Turno da tarde'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-slate-200 border border-slate-300 inline-block" />
-              Folga
+              {activeCfg.model === '12x36' ? 'Folga 36h' : 'Folga'}
             </span>
           </div>
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            Horários de entrada e saída, com intervalo de {activeCfg.lunch} min. FOLGA* = folga definida manualmente. O total semanal nunca passa do limite informado (semanas com feriado ou férias podem ficar abaixo). Sábado reduzido: as horas do sábado são descontadas da jornada dos outros dias. Jornada diária acima de 8h exige acordo de compensação.
+            {activeCfg.model === '12x36'
+              ? `Escala 12x36 (CLT Art. 59-A): plantões de 12h seguidos por 36h de descanso contínuo (intervalo de ${activeCfg.lunch} min). FOLGA* = folga definida manualmente. Turmas A e B se alternam automaticamente para cobrir todos os dias da semana.`
+              : `Horários de entrada e saída, com intervalo de ${activeCfg.lunch} min. FOLGA* = folga definida manualmente. O total semanal nunca passa do limite informado (semanas com feriado ou férias podem ficar abaixo). Sábado reduzido: as horas do sábado são descontadas da jornada dos outros dias. Jornada diária acima de 8h exige acordo de compensação.`}
           </p>
         </div>
 

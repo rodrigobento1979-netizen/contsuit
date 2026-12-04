@@ -43,6 +43,7 @@ import {
   getDeletedDocumentIds,
   createDocument,
   updateDocument,
+  upsertDocument,
   deleteDocument,
 } from './db.ts';
 import {
@@ -484,22 +485,24 @@ apiRouter.post('/users/sync', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Dados do usuário inválidos' });
     }
     const normEmail = user.email.toLowerCase().trim();
+    let syncedCompany = company?.id ? getCompanyById(company.id) : undefined;
+    if (company && !syncedCompany) {
+      syncedCompany = company.id ? upsertCompany(company) : createCompany(company);
+    }
+
     let existing = getUserByEmail(normEmail);
     if (!existing) {
-      if (company && !getCompanyById(company.id)) {
-        createCompany(company);
-      }
       existing = createUser({
         name: user.name || normEmail.split('@')[0],
         email: normEmail,
         role: user.role || 'client',
-        companyId: user.companyId || (company?.id || 'comp-master'),
+        companyId: user.companyId || syncedCompany?.id || 'comp-master',
         status: user.status || 'active',
         invitationToken: user.invitationToken,
         invitedAt: user.invitedAt,
       });
     }
-    const targetComp = getCompanyById(existing.companyId);
+    const targetComp = getCompanyById(existing.companyId) || syncedCompany;
     return res.json({ success: true, user: existing, company: targetComp });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -1850,7 +1853,7 @@ apiRouter.get('/documents', (req: Request, res: Response) => {
     const { companyId } = req.query;
     const list = getDocuments(companyId as string).map(({ fileBase64, ...rest }) => ({
       ...rest,
-      hasOriginalFile: Boolean(fileBase64),
+      hasOriginalFile: Boolean(fileBase64 || rest.hasOriginalFile),
     }));
     return res.json(list);
   } catch (err: any) {
@@ -1879,6 +1882,33 @@ apiRouter.get('/documents/counts', (req: Request, res: Response) => {
       counts[d.companyId] = (counts[d.companyId] || 0) + 1;
     }
     return res.json({ counts });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.post('/documents/sync', (req: Request, res: Response) => {
+  try {
+    const { companyId, documents: incoming } = req.body || {};
+    const deletedSet = new Set(getDeletedDocumentIds());
+    if (Array.isArray(incoming)) {
+      incoming.forEach((d: any) => {
+        const cid = d?.companyId || companyId;
+        if (d && d.id && cid && cid !== 'comp-fallback' && !deletedSet.has(d.id)) {
+          upsertDocument({ ...d, companyId: cid });
+        }
+      });
+    }
+    return res.json({
+      success: true,
+      documents: companyId
+        ? getDocuments(String(companyId)).map(({ fileBase64, ...rest }) => ({
+            ...rest,
+            hasOriginalFile: Boolean(fileBase64 || rest.hasOriginalFile),
+          }))
+        : [],
+      deletedIds: Array.from(deletedSet),
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -1989,6 +2019,7 @@ apiRouter.post('/documents', async (req: Request, res: Response) => {
       confidence,
       notes,
       uploadedBy,
+      uploadedByEmail,
       ofxStatus,
       ofxStatementId,
       ofxError,
@@ -2058,6 +2089,40 @@ apiRouter.post('/documents', async (req: Request, res: Response) => {
         matchedCompanyObj = routeMatch.company;
         if (!finalCnpj && routeMatch.company.cnpj) {
           finalCnpj = routeMatch.company.cnpj;
+        }
+      }
+    }
+
+    // Prevent saving orphaned or fallback company IDs when the target user/company exists in DB
+    if (!matchedCompanyObj || targetCompanyId === 'comp-fallback') {
+      const allComps = getCompanies();
+      const allUsrs = getUsers();
+      const normEmailHint = typeof uploadedByEmail === 'string' ? uploadedByEmail.toLowerCase().trim() : '';
+      const normNameHint = typeof uploadedBy === 'string' ? uploadedBy.toLowerCase().trim() : '';
+      const matchedUser =
+        (normEmailHint ? allUsrs.find((u) => u.email.toLowerCase().trim() === normEmailHint) : undefined) ||
+        (normNameHint ? allUsrs.find((u) => u.name.toLowerCase().trim() === normNameHint) : undefined);
+      if (matchedUser?.companyId) {
+        const userComp = allComps.find((c) => c.id === matchedUser.companyId);
+        if (userComp) {
+          targetCompanyId = userComp.id;
+          matchedCompanyObj = userComp;
+        }
+      }
+      if (!matchedCompanyObj || targetCompanyId === 'comp-fallback') {
+        const fallbackRoute = matchRegisteredCompanyServer({
+          companies: allComps,
+          detectedCnpj: finalCnpj,
+          allDetectedCnpjs: finalAllCnpjs,
+          detectedCompanyName: finalCompanyName,
+          issuerOrBank: finalIssuer,
+          summary: finalSummary,
+          fileName: String(fileName),
+          textPreview: typeof textPreview === 'string' ? textPreview : undefined,
+        });
+        if (fallbackRoute.company) {
+          targetCompanyId = fallbackRoute.company.id;
+          matchedCompanyObj = fallbackRoute.company;
         }
       }
     }

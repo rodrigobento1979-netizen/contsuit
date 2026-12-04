@@ -21,12 +21,15 @@ export interface ScheduleAdjustRequest {
     open: string;
     close: string;
     hours: number;
-    model: '6x1' | '5x2';
+    model: '6x1' | '5x2' | '12x36';
     lunch: number;
     min: number;
     sat: boolean;
     satOpen: string;
     satClose: string;
+    sun?: boolean;
+    sunOpen?: string;
+    sunClose?: string;
     month: string;
     rot: boolean;
     closed: string;
@@ -40,6 +43,7 @@ export interface ScheduleAdjustRequest {
       offDates?: string[];
       workDates?: string[];
       vacation?: { from: string; to: string }[];
+      customTimes?: Record<string, { a: string; b: string }>;
     } | null;
   }[];
 }
@@ -53,8 +57,11 @@ export interface ScheduleAdjustResponse {
     sat?: boolean;
     satOpen?: string;
     satClose?: string;
+    sun?: boolean;
+    sunOpen?: string;
+    sunClose?: string;
     hours?: number;
-    model?: '6x1' | '5x2';
+    model?: '6x1' | '5x2' | '12x36';
   };
   employees?: Record<
     string,
@@ -63,6 +70,7 @@ export interface ScheduleAdjustResponse {
       offDates?: string[];
       workDates?: string[];
       vacation?: { from: string; to: string }[];
+      customTimes?: Record<string, { a: string; b: string }>;
     }
   >;
 }
@@ -83,9 +91,10 @@ export async function adjustScheduleWithAI(
   };
 
   const fullPrompt =
-    `Você organiza as folgas de uma loja (domingo fechado). Responda SOMENTE com JSON válido, sem texto extra ou markdown: ` +
-    `{"reply":"explicação curta em português","config":{"open":"HH:MM","close":"HH:MM","min":número,"sat":boolean,"satOpen":"HH:MM","satClose":"HH:MM","hours":horas semanais,"model":"6x1|5x2"},"employees":{"<idx>":{"shift":"A|B","offDates":["AAAA-MM-DD"],"workDates":["AAAA-MM-DD"],"vacation":[{"from":"AAAA-MM-DD","to":"AAAA-MM-DD"}]}}}. ` +
-    `Turno A = manhã (entrada na abertura). Turno B = tarde (saída no fechamento). ` +
+    `Você organiza as folgas de uma empresa (modelos 6x1, 5x2 ou 12x36, com abertura opcional aos sábados e domingos). Responda SOMENTE com JSON válido, sem texto extra ou markdown: ` +
+    `{"reply":"explicação curta em português","config":{"open":"HH:MM","close":"HH:MM","min":número,"sat":boolean,"satOpen":"HH:MM","satClose":"HH:MM","sun":boolean,"sunOpen":"HH:MM","sunClose":"HH:MM","hours":horas semanais,"model":"6x1|5x2|12x36"},"employees":{"<idx>":{"shift":"A|B","offDates":["AAAA-MM-DD"],"workDates":["AAAA-MM-DD"],"customTimes":{"AAAA-MM-DD":{"a":"HH:MM","b":"HH:MM"}},"vacation":[{"from":"AAAA-MM-DD","to":"AAAA-MM-DD"}]}}}. ` +
+    `Nos modelos 6x1 e 5x2: Turno A = manhã (entrada na abertura), Turno B = tarde (saída no fechamento); sat/sun controlam se abre aos sábados/domingos e respectivos horários. ` +
+    `No modelo 12x36: Turno A = turma dos dias pares e Turno B = turma dos dias ímpares (12h de trabalho por 36h de descanso, inclusive fins de semana). ` +
     `Datas no mês ${payload.config.month} (se o usuário disser só o dia, use este mês). ` +
     `Inclua em config e employees apenas o que o pedido altera. ` +
     `Se o pedido for inviável ou ambíguo, deixe config e employees vazios ({}) e explique o motivo em reply. ` +

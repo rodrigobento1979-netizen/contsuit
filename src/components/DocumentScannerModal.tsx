@@ -213,15 +213,30 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       const base64Pdf = uint8ToBase64(pdfBytes);
 
       // Strictly bound ONLY to the logged-in / active company (never comp-master for non-master users)
+      const normUserEmail = (currentUser.email || '').toLowerCase().trim();
+      const resolvedNonMasterCompany =
+        currentCompany.id && currentCompany.id !== 'comp-master'
+          ? currentCompany
+          : Array.isArray(allCompanies)
+            ? allCompanies.find(
+                (c) =>
+                  c &&
+                  c.id &&
+                  c.id !== 'comp-master' &&
+                  (c.id === currentUser.companyId ||
+                    (normUserEmail &&
+                      (c.contactEmail?.toLowerCase().trim() === normUserEmail ||
+                        c.createdByEmail?.toLowerCase().trim() === normUserEmail)))
+              )
+            : undefined;
+
       const lockedCompany = isMasterUser(currentUser)
         ? currentCompany
-        : (currentCompany.id && currentCompany.id !== 'comp-master'
-            ? currentCompany
-            : {
-                id: currentUser.companyId || 'comp-fallback',
-                name: currentCompany.name,
-                fantasyName: currentCompany.fantasyName,
-              } as Company);
+        : (resolvedNonMasterCompany || {
+            id: currentUser.companyId || 'comp-fallback',
+            name: currentCompany.name,
+            fantasyName: currentCompany.fantasyName,
+          } as Company);
       const docId = 'doc-scan-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1000);
       const cleanTitle = (documentTitle.trim() || 'Documento_Digitalizado').replace(/\.pdf$/i, '');
       const fileName = `${cleanTitle}.pdf`;
@@ -271,6 +286,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             competenceMonth: nowIso.slice(0, 7),
             documentDate: nowIso.slice(0, 10),
             uploadedBy: currentUser.name.slice(0, 150),
+            uploadedByEmail: currentUser.email,
             ofxStatus: 'idle',
             autoClassify: true,
             autoRouteByCompany: isMaster && allowedComps.length > 1,

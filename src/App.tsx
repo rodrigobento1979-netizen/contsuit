@@ -708,12 +708,26 @@ export default function App() {
           } catch {}
         }
 
+        if (!matchedCompany && !isMasterEmail) {
+          try {
+            const fComps = await fetchCompaniesFromFirestore();
+            matchedCompany =
+              fComps.find(
+                (c) =>
+                  c.id !== 'comp-master' &&
+                  ((matchedUser?.companyId && c.id === matchedUser.companyId) ||
+                    c.contactEmail?.toLowerCase().trim() === normEmail ||
+                    c.createdByEmail?.toLowerCase().trim() === normEmail)
+              ) || null;
+          } catch {}
+        }
+
         const resolvedRole: User['role'] = isMasterEmail
           ? 'admin'
           : (matchedUser?.role || 'client');
         const resolvedCompanyId = isMasterEmail
           ? (matchedUser?.companyId || 'comp-master')
-          : (matchedUser?.companyId || '');
+          : (matchedUser?.companyId || matchedCompany?.id || '');
 
         const syncedUser: User = {
           id: matchedUser?.id || (isMasterEmail ? 'usr-admin-1' : user.uid),

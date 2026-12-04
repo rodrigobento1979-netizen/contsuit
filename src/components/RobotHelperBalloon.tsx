@@ -87,11 +87,11 @@ const SYSTEM_ROUTINES: RoutineGuide[] = [
     title: 'Como chegar e montar a Escala de Folgas (Ferramentas > Escala)',
     tab: 'escala',
     actionLabel: 'Ir para Ferramentas > Escala',
-    description: 'Distribua folgas 6x1 ou 5x2 sem deixar a empresa descoberta, ajuste com IA ou clique direto e exporte em PDF.',
+    description: 'Distribua folgas 6x1, 5x2 ou 12x36 sem deixar a empresa descoberta, ajuste com IA ou clique direto e exporte em PDF.',
     steps: [
       'No menu lateral esquerdo, clique em "Ferramentas" e selecione o submenu "Escala" (Folgas & Revezamento).',
       'Na etapa 1, envie o CSV de funcionários (ou selecione os colaboradores nos chips) e clique em "Usar empresa ativa" se quiser preencher nome e CNPJ.',
-      'Na etapa 2, configure horários, carga semanal, modelo (6x1 ou 5x2), mês, turnos, feriados e mínimo de pessoas por dia, clicando em "Gerar escala".',
+      'Na etapa 2, configure horários, carga semanal, modelo (6x1, 5x2 ou 12x36), mês, turnos, feriados e mínimo de pessoas por dia, clicando em "Gerar escala".',
       'Na etapa 3, peça ajustes por texto à IA ("Pedir ajuste") ou clique direto em qualquer célula do quadro para alternar trabalho e FOLGA*.',
       'Por fim, clique em "Baixar relatório em PDF" ou "Imprimir" na parte inferior do quadro.'
     ],

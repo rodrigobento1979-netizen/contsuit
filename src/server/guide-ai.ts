@@ -35,6 +35,8 @@ export async function askContSuiteAgent(userQuestion: string, userContext?: any)
     qLower.includes('revezamento') ||
     qLower.includes('6x1') ||
     qLower.includes('5x2') ||
+    qLower.includes('12x36') ||
+    qLower.includes('12 x 36') ||
     qLower.includes('turno') ||
     qLower.includes('quadro de hor') ||
     qLower.includes('funcionari') ||
@@ -72,7 +74,7 @@ Seu objetivo é orientar passo a passo como o usuário realiza tarefas no sistem
 3. Apuração de Depreciação: Cálculo automático linear mensal e exportação de lançamentos em TXT/CSV para sistemas contábeis.
 4. Honorários Contábeis: Controle financeiro de contratos, vencimentos, liquidações e faturamento do escritório.
 5. Cadastro de Empresas: Controle interno de clientes com isolamento seguro de dados.
-6. Escala de Folgas & Revezamento (menu lateral "Ferramentas > Escala"): Importação de CSV de funcionários (ou uso dos dados de exemplo), configuração de horários (Seg a Sex e Sábado), carga semanal, modelo 6x1 ou 5x2, mês, turnos fixos ou alternados, feriados e mínimo de pessoas por dia ("Gerar escala"), ajustes por texto com IA ("Pedir ajuste") ou clique direto nas células do quadro (FOLGA*), além de exportação em PDF ("Baixar relatório em PDF") e Impressão.
+6. Escala de Folgas & Revezamento (menu lateral "Ferramentas > Escala"): Importação de CSV de funcionários (ou uso dos dados de exemplo), configuração de horários (Seg a Sex e Sábado), carga semanal, modelo 6x1, 5x2 ou 12x36 (plantões de 12h por 36h de descanso em turmas A e B), mês, turnos fixos ou alternados, feriados e mínimo de pessoas por dia ("Gerar escala"), ajustes por texto com IA ("Pedir ajuste") ou clique direto nas células do quadro (FOLGA*), além de exportação em PDF ("Baixar relatório em PDF") e Impressão.
 
 Responda sempre em português do Brasil com clareza, objetividade e cordialidade. Estruture sua resposta com uma explicação breve e depois liste os passos práticos numerados.
 Retorne um JSON estrito no seguinte formato:
@@ -188,7 +190,7 @@ Retorne um JSON estrito no seguinte formato:
       steps: [
         'No menu lateral esquerdo, clique em "Ferramentas" para expandir o submenu e selecione "Escala" (Folgas & Revezamento).',
         'Na etapa 1, envie a planilha CSV dos empregados (ou selecione os colaboradores nos chips) e, se quiser aplicar os dados da empresa selecionada, clique em "Usar empresa ativa".',
-        'Na etapa 2, informe os horários de Seg a Sex e Sábado, carga semanal, modelo (6x1 ou 5x2), mês, turnos, feriados e mínimo de pessoas por dia; depois clique em "Gerar escala".',
+        'Na etapa 2, informe os horários, carga semanal, modelo (6x1, 5x2 ou 12x36), mês, turnos, feriados e mínimo de pessoas por dia; depois clique em "Gerar escala".',
         'Na etapa 3, peça alterações por texto à IA e clique em "Pedir ajuste" (ex: férias, turno fixo ou folga em data específica) ou clique direto em qualquer célula do quadro para alternar trabalho e FOLGA*.',
         'Na etapa 4, confira o resumo de folgas do mês e clique em "Baixar relatório em PDF" ou "Imprimir".'
       ],
@@ -201,7 +203,7 @@ Retorne um JSON estrito no seguinte formato:
     answer: 'Olá! Sou a Suzy, assistente inteligente do ContSuite. Veja os principais módulos disponíveis para você:',
     steps: [
       'Conversor OFX com IA: Transforme PDFs e fotos de extratos bancários em arquivo OFX padrão.',
-      'Escala de Folgas (Ferramentas > Escala): Monte quadros 6x1 ou 5x2, ajuste folgas por IA ou clique e baixe em PDF.',
+      'Escala de Folgas (Ferramentas > Escala): Monte quadros 6x1, 5x2 ou 12x36, ajuste folgas por IA ou clique e baixe em PDF.',
       'Ativo Permanente (CPC 27): Cadastre máquinas, veículos, prédios e computadores com cálculo de depreciação automática.',
       'Controle de Honorários: Monitore os recebimentos mensais de clientes do escritório.',
       'Isolamento Multiusuário: Convide clientes para acessar exclusivamente os dados de suas respectivas empresas.'

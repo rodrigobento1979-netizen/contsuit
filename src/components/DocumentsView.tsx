@@ -51,12 +51,14 @@ import {
 } from '../types';
 import {
   fetchDocumentsFromFirestore,
+  fetchAllCompaniesDocumentsFromFirestore,
   fetchDocumentBinaryFromFirestore,
   saveDocumentToFirestore,
   deleteDocumentFromFirestore,
   fetchStatementsFromFirestore,
   subscribeDocumentsFromFirestore,
 } from '../firebase/service';
+import { auth } from '../firebase/config';
 import {
   base64ToBlob,
   base64ToUint8Array,
@@ -378,6 +380,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const reattachInputRef = useRef<HTMLInputElement>(null);
   const firestoreKnownIdsRef = useRef<Set<string>>(new Set());
+  const cloudSyncedDocIdsRef = useRef<Set<string>>(new Set());
 
   // Editable detail fields
   const [editDraft, setEditDraft] = useState<{
@@ -396,35 +399,63 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
   const refreshCompanyDocCounts = useCallback(async () => {
     if (visibleCompanies.length === 0) return;
-    const ids = visibleCompanies.map((c) => c.id);
+    const ids = visibleCompanies.map((c) => c.id).filter(Boolean);
+    if (ids.length === 0) return;
+
     let serverCounts: Record<string, number> = {};
-    try {
-      const res = await fetch(
-        `/api/documents/counts?companyIds=${encodeURIComponent(ids.join(','))}`,
-        { cache: 'no-store' }
-      );
-      if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-        const data = await res.json();
-        if (data?.counts && typeof data.counts === 'object') {
-          serverCounts = data.counts;
-        }
+    let firestoreDocsAll: CompanyDocument[] = [];
+
+    await Promise.all([
+      fetch(`/api/documents/counts?companyIds=${encodeURIComponent(ids.join(','))}`, {
+        cache: 'no-store',
+      })
+        .then(async (res) => {
+          if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+            const data = await res.json();
+            if (data?.counts && typeof data.counts === 'object') {
+              serverCounts = data.counts;
+            }
+          }
+        })
+        .catch(() => {}),
+      auth.currentUser
+        ? fetchAllCompaniesDocumentsFromFirestore(ids)
+            .then((docs) => {
+              firestoreDocsAll = docs || [];
+            })
+            .catch(() => {})
+        : Promise.resolve(),
+    ]);
+
+    const firestoreIdsByComp = new Map<string, Set<string>>();
+    firestoreDocsAll.forEach((d) => {
+      if (!d?.id || !d?.companyId) return;
+      if (isDocumentDeletedLocal(d.companyId, d.id)) return;
+      if (!firestoreIdsByComp.has(d.companyId)) {
+        firestoreIdsByComp.set(d.companyId, new Set<string>());
       }
-    } catch {}
+      firestoreIdsByComp.get(d.companyId)!.add(d.id);
+    });
 
     const nextCounts: Record<string, number> = {};
     ids.forEach((cid) => {
-      let localCount = 0;
+      const mergedIds = new Set<string>(firestoreIdsByComp.get(cid) || []);
       try {
         const raw = localStorage.getItem(`contsuite_cached_docs_${cid}`);
         if (raw) {
           const parsed: CompanyDocument[] = JSON.parse(raw);
-          localCount = parsed.filter(
-            (d) => d && d.id && !isDocumentDeletedLocal(cid, d.id)
-          ).length;
+          parsed.forEach((d) => {
+            if (d?.id && !isDocumentDeletedLocal(cid, d.id)) {
+              mergedIds.add(d.id);
+            }
+          });
         }
       } catch {}
       const srv = typeof serverCounts[cid] === 'number' ? serverCounts[cid] : 0;
-      nextCounts[cid] = cid === currentCompany.id ? Math.max(srv, localCount, documents.length) : Math.max(srv, localCount);
+      nextCounts[cid] =
+        cid === currentCompany.id
+          ? Math.max(srv, mergedIds.size, documents.length)
+          : Math.max(srv, mergedIds.size);
     });
     setCompanyDocCounts(nextCounts);
   }, [visibleCompanies, currentCompany.id, documents.length]);
@@ -562,8 +593,70 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       return;
     }
 
+    const activeFirestoreDocs = firestoreDocs.filter(
+      (d) => d?.id && !isDocumentDeletedLocal(currentCompany.id, d.id)
+    );
+
+    if (!silent) {
+      const apiIdSet = new Set(apiDocs.map((d) => d?.id).filter(Boolean));
+      const firestoreIdSet = new Set(activeFirestoreDocs.map((d) => d.id));
+
+      // Push Firestore-only documents down to the backend API cache/DB
+      const missingInApi = activeFirestoreDocs.filter((d) => !apiIdSet.has(d.id));
+      if (missingInApi.length > 0) {
+        void fetch('/api/documents/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ companyId: currentCompany.id, documents: missingInApi }),
+        })
+          .then(async (res) => {
+            if (res.ok) {
+              const syncJson = await res.json();
+              if (Array.isArray(syncJson?.deletedIds) && syncJson.deletedIds.length > 0) {
+                mergeDeletedDocumentIdsLocal(currentCompany.id, syncJson.deletedIds);
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
+      // Mirror server-only documents (e.g. uploaded via e-mail login) up to Firestore when Firebase user is active
+      if (auth.currentUser) {
+        const missingInFirestore = apiDocs.filter(
+          (d) =>
+            d?.id &&
+            !isDocumentDeletedLocal(currentCompany.id, d.id) &&
+            !firestoreIdSet.has(d.id) &&
+            !cloudSyncedDocIdsRef.current.has(`${currentCompany.id}:${d.id}`)
+        );
+        if (missingInFirestore.length > 0) {
+          missingInFirestore.forEach((docItem) => {
+            const syncKey = `${currentCompany.id}:${docItem.id}`;
+            cloudSyncedDocIdsRef.current.add(syncKey);
+            void (async () => {
+              try {
+                let docToSave: CompanyDocument = { ...docItem, companyId: currentCompany.id };
+                if (docItem.hasOriginalFile && !docItem.fileBase64) {
+                  const fullRes = await fetch(`/api/documents/${docItem.id}`, { cache: 'no-store' });
+                  if (fullRes.ok) {
+                    const fullJson = await fullRes.json();
+                    if (fullJson?.fileBase64) {
+                      docToSave.fileBase64 = fullJson.fileBase64;
+                    }
+                  }
+                }
+                await saveDocumentToFirestore(currentCompany.id, docToSave);
+              } catch {
+                cloudSyncedDocIdsRef.current.delete(syncKey);
+              }
+            })();
+          });
+        }
+      }
+    }
+
     const map = new Map<string, CompanyDocument>();
-    [...localDocs, ...firestoreDocs, ...apiDocs].forEach((d) => {
+    [...localDocs, ...activeFirestoreDocs, ...apiDocs].forEach((d) => {
       if (
         d &&
         d.id &&

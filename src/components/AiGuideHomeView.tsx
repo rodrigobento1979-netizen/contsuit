@@ -137,11 +137,11 @@ export const AiGuideHomeView: React.FC<AiGuideHomeViewProps> = ({
       category: 'Ferramentas',
       icon: CalendarDays,
       targetTab: 'escala',
-      summary: 'Geração automática de escalas 6x1 ou 5x2 com ajuste por IA, clique nas células e PDF.',
+      summary: 'Geração automática de escalas 6x1, 5x2 ou 12x36 com ajuste por IA, clique nas células e PDF.',
       steps: [
         'No menu lateral esquerdo, clique em "Ferramentas" para expandir e selecione "Escala" (Folgas & Revezamento).',
         'Na etapa 1, envie a planilha CSV dos funcionários (ou selecione os nomes de exemplo) e, se desejar, clique em "Usar empresa ativa" no topo.',
-        'Na etapa 2, defina horários de abertura/fechamento, carga semanal, modelo (6x1 ou 5x2), mês, turnos, feriados e mínimo de pessoas por dia, depois clique em "Gerar escala".',
+        'Na etapa 2, defina horários de abertura/fechamento, carga semanal, modelo (6x1, 5x2 ou 12x36), mês, turnos, feriados e mínimo de pessoas por dia, depois clique em "Gerar escala".',
         'Na etapa 3, peça ajustes por texto à IA ("Pedir ajuste") ou clique direto em qualquer célula do quadro para alternar trabalho e folga manual (FOLGA*).',
         'Por fim, clique em "Baixar relatório em PDF" ou "Imprimir" para distribuir a escala assinável para a equipe.',
       ],
