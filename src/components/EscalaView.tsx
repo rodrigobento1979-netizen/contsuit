@@ -79,6 +79,8 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
     start: string;
     end: string;
     applyAllWeek: boolean;
+    applyAllScale: boolean;
+    applyAllEmployees: boolean;
     hadCustom: boolean;
   } | null>(null);
 
@@ -229,39 +231,67 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
 
   const handleSaveCustomCellTime = () => {
     if (!editingCell) return;
-    const { empIdx, dateIso, weekDates, start, end, applyAllWeek } = editingCell;
+    const {
+      empIdx,
+      dateIso,
+      weekDates,
+      start,
+      end,
+      applyAllWeek,
+      applyAllScale,
+      applyAllEmployees,
+    } = editingCell;
     const timeRe = /^\d\d:\d\d$/;
     if (!timeRe.test(start) || !timeRe.test(end)) return;
 
     pushHistory(activeCfg, overrides);
     setOverrides((prev) => {
       const next: ScheduleOverrides = JSON.parse(JSON.stringify(prev));
-      const curr = next[empIdx] || {};
-      curr.customTimes = curr.customTimes || {};
-      curr.offDates = curr.offDates || [];
-      curr.workDates = curr.workDates || [];
+      const targetEmpIndices = applyAllEmployees
+        ? activeEmployees.map((_, idx) => idx)
+        : [empIdx];
+      const targetWeeks = applyAllScale
+        ? built.weeks
+        : built.weeks.filter((w) => w.dates[0] === weekDates[0]);
 
-      if (applyAllWeek) {
-        // Apply custom time to all currently working open days of this employee in that week
-        const wkObj = built.weeks.find((w) => w.dates[0] === weekDates[0]);
-        const rowObj = wkObj?.rows[empIdx];
-        weekDates.forEach((d, k) => {
-          const cellAtDay = rowObj?.cells[k];
-          if (d === dateIso || (cellAtDay && cellAtDay.t === 'w')) {
-            curr.customTimes![d] = { a: start, b: end };
-            curr.offDates = curr.offDates!.filter((x) => x !== d);
-            if (!curr.workDates!.includes(d)) curr.workDates!.push(d);
+      targetEmpIndices.forEach((tEmpIdx) => {
+        const curr = next[tEmpIdx] || {};
+        curr.customTimes = curr.customTimes || {};
+        curr.offDates = curr.offDates || [];
+        curr.workDates = curr.workDates || [];
+
+        if (applyAllScale || applyAllWeek) {
+          targetWeeks.forEach((wkObj) => {
+            const rowObj = wkObj.rows[tEmpIdx];
+            wkObj.dates.forEach((d, k) => {
+              const cellAtDay = rowObj?.cells[k];
+              if (
+                (tEmpIdx === empIdx && d === dateIso) ||
+                (cellAtDay && cellAtDay.t === 'w')
+              ) {
+                curr.customTimes![d] = { a: start, b: end };
+                curr.offDates = curr.offDates!.filter((x) => x !== d);
+                if (!curr.workDates!.includes(d)) curr.workDates!.push(d);
+              }
+            });
+          });
+        } else {
+          const wkObj = targetWeeks[0];
+          const dayIdx = wkObj ? wkObj.dates.indexOf(dateIso) : -1;
+          const cellAtDay =
+            dayIdx >= 0 ? wkObj?.rows[tEmpIdx]?.cells[dayIdx] : undefined;
+          if (tEmpIdx === empIdx || (cellAtDay && cellAtDay.t === 'w')) {
+            curr.customTimes[dateIso] = { a: start, b: end };
+            curr.offDates = curr.offDates.filter((d) => d !== dateIso);
+            if (!curr.workDates.includes(dateIso)) {
+              curr.workDates.push(dateIso);
+            }
           }
-        });
-      } else {
-        curr.customTimes[dateIso] = { a: start, b: end };
-        curr.offDates = curr.offDates.filter((d) => d !== dateIso);
-        if (!curr.workDates.includes(dateIso)) {
-          curr.workDates.push(dateIso);
         }
-      }
 
-      next[empIdx] = curr;
+        next[tEmpIdx] = curr;
+      });
+
       return next;
     });
     setEditingCell(null);
@@ -269,14 +299,37 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
 
   const handleResetCustomCellTime = () => {
     if (!editingCell) return;
-    const { empIdx, dateIso } = editingCell;
+    const {
+      empIdx,
+      dateIso,
+      weekDates,
+      applyAllWeek,
+      applyAllScale,
+      applyAllEmployees,
+    } = editingCell;
     pushHistory(activeCfg, overrides);
     setOverrides((prev) => {
       const next: ScheduleOverrides = JSON.parse(JSON.stringify(prev));
-      const curr = next[empIdx];
-      if (curr?.customTimes) {
-        delete curr.customTimes[dateIso];
-      }
+      const targetEmpIndices = applyAllEmployees
+        ? activeEmployees.map((_, idx) => idx)
+        : [empIdx];
+      const targetWeeks = applyAllScale
+        ? built.weeks
+        : built.weeks.filter((w) => w.dates[0] === weekDates[0]);
+
+      targetEmpIndices.forEach((tEmpIdx) => {
+        const curr = next[tEmpIdx];
+        if (!curr?.customTimes) return;
+        if (applyAllScale || applyAllWeek) {
+          targetWeeks.forEach((wkObj) => {
+            wkObj.dates.forEach((d) => {
+              delete curr.customTimes![d];
+            });
+          });
+        } else {
+          delete curr.customTimes[dateIso];
+        }
+      });
       return next;
     });
     setEditingCell(null);
@@ -1081,7 +1134,7 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                                 <td
                                   key={cIdx}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="p-1.5 rounded-lg bg-white border-2 border-[#00897b] shadow-sm min-w-[116px] align-top"
+                                  className="p-1.5 rounded-lg bg-white border-2 border-[#00897b] shadow-sm min-w-[144px] align-top"
                                 >
                                   <div className="space-y-1">
                                     <div className="flex items-center gap-1">
@@ -1118,18 +1171,77 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                                         className="w-full text-[10px] font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-[#00897b]"
                                       />
                                     </div>
-                                    <label className="flex items-center gap-1 text-[9px] text-slate-600 font-medium cursor-pointer select-none">
+                                    <label
+                                      title="Aplicar em todos os dias de trabalho desta semana"
+                                      className="flex items-center gap-1.5 text-[10px] text-slate-600 font-medium cursor-pointer select-none px-0.5"
+                                    >
                                       <input
                                         type="checkbox"
-                                        checked={editingCell.applyAllWeek}
-                                        onChange={(e) =>
+                                        checked={editingCell.applyAllWeek || editingCell.applyAllScale}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
                                           setEditingCell((prev) =>
-                                            prev ? { ...prev, applyAllWeek: e.target.checked } : null
-                                          )
-                                        }
-                                        className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] w-3 h-3"
+                                            prev
+                                              ? {
+                                                  ...prev,
+                                                  applyAllWeek: checked,
+                                                  applyAllScale: checked ? prev.applyAllScale : false,
+                                                }
+                                              : null
+                                          );
+                                        }}
+                                        className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] w-3 h-3 cursor-pointer"
                                       />
                                       <span>Semana toda</span>
+                                    </label>
+                                    <label
+                                      title="Aplicar este horário para todas as semanas da escala do mês"
+                                      className={`flex items-center gap-1.5 text-[10px] font-semibold cursor-pointer select-none rounded px-1 py-0.5 transition ${
+                                        editingCell.applyAllScale
+                                          ? 'bg-teal-50 text-[#004d40]'
+                                          : 'text-slate-700 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={editingCell.applyAllScale}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          setEditingCell((prev) =>
+                                            prev
+                                              ? {
+                                                  ...prev,
+                                                  applyAllScale: checked,
+                                                  applyAllWeek: checked ? true : prev.applyAllWeek,
+                                                }
+                                              : null
+                                          );
+                                        }}
+                                        className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] w-3 h-3 cursor-pointer"
+                                      />
+                                      <span>Para toda a escala?</span>
+                                    </label>
+                                    <label
+                                      title="Aplicar também para todos os funcionários em serviço"
+                                      className={`flex items-center gap-1.5 text-[10px] font-medium cursor-pointer select-none rounded px-1 py-0.5 transition ${
+                                        editingCell.applyAllEmployees
+                                          ? 'bg-teal-50 text-[#004d40]'
+                                          : 'text-slate-600 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={editingCell.applyAllEmployees}
+                                        onChange={(e) =>
+                                          setEditingCell((prev) =>
+                                            prev
+                                              ? { ...prev, applyAllEmployees: e.target.checked }
+                                              : null
+                                          )
+                                        }
+                                        className="rounded border-slate-300 text-[#00897b] focus:ring-[#00897b] w-3 h-3 cursor-pointer"
+                                      />
+                                      <span>Toda a equipe</span>
                                     </label>
                                     <div className="flex items-center gap-1 pt-0.5">
                                       <button
@@ -1194,6 +1306,8 @@ export const EscalaView: React.FC<EscalaViewProps> = ({ currentCompany }) => {
                                       start: cell.a || activeCfg.open,
                                       end: cell.b || activeCfg.close,
                                       applyAllWeek: false,
+                                      applyAllScale: false,
+                                      applyAllEmployees: false,
                                       hadCustom: Boolean(cell.custom),
                                     })
                                   }
